@@ -817,6 +817,49 @@ index d16f13d..02f05df 100644
  /// Remembers how many rows the expanded items had for this kind of target, if that changed.
  fn remember_rows(kind: &'static str, count: usize, cx: &mut Context<Explorer>) {
      let count = u32::try_from(count).unwrap_or(u32::MAX);
+diff --git a/crates/app/src/explorer/path_bar.rs b/crates/app/src/explorer/path_bar.rs
+index caf4618..9eeaa5b 100644
+--- a/crates/app/src/explorer/path_bar.rs
++++ b/crates/app/src/explorer/path_bar.rs
+@@ -1503,6 +1503,9 @@ impl Explorer {
+                             .bg(theme::line())
+                             .into_any_element()
+                     });
++                    // A recent location too long for the row: the whole path under the pointer.
++                    let whole = (popup.menu == Menu::Recent && item.path().is_some())
++                        .then(|| item.name.clone());
+                     let row = MenuRow::new(("path-popup-row", ix), item.name.clone())
+                         .icon_element(icon)
+                         .when_some(item.detail.clone(), MenuRow::detail)
+@@ -1515,6 +1518,8 @@ impl Explorer {
+                                 this.popup_go(ix, window, cx);
+                             },
+                         ))
++                        .into_div()
++                        .when_some(whole, |d, text| d.tooltip(crate::workspace::tooltip(text)))
+                         .into_any_element();
+                     line.into_iter().chain([row])
+                 })),
+@@ -1535,7 +1540,18 @@ impl Explorer {
+                 Menu::Recent => t!("path.history"),
+                 Menu::Levels | Menu::Tail => t!("a11y.subfolders"),
+             })
+-            .w(if wide { roots_popup_w() } else { popup_w() })
++            .w(match popup.menu {
++                // Whole paths: as wide as the path bar it hangs from.
++                Menu::Recent => self
++                    .path_bar
++                    .bounds
++                    .get()
++                    .size
++                    .width
++                    .clamp(roots_popup_w(), crate::theme::scaled_px(900.)),
++                _ if wide => roots_popup_w(),
++                _ => popup_w(),
++            })
+             .child(body);
+         // A menu: a short fade where it is, as the context menus.
+         if !crate::motion::enabled() {
 diff --git a/crates/app/src/explorer/top_bar.rs b/crates/app/src/explorer/top_bar.rs
 index aa899b7..4d37d3b 100644
 --- a/crates/app/src/explorer/top_bar.rs
