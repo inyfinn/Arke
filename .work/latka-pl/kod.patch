@@ -1,0 +1,1732 @@
+diff --git a/crates/app/src/drive_colors.rs b/crates/app/src/drive_colors.rs
+new file mode 100644
+index 0000000..d59ba0a
+--- /dev/null
++++ b/crates/app/src/drive_colors.rs
+@@ -0,0 +1,88 @@
++//! Drive colors (Polish patch, 11.12.2026): each drive letter has a color, on the tabs on top and,
++//! if chosen, on the folder icons in the list, so tabs and panes on different drives read apart.
++//! A letter has a steady color of its own until one is picked for it in Settings › Appearance.
++
++use std::path::Path;
++
++use gpui::{App, Hsla};
++
++use crate::settings::{DriveColors, Settings, SettingsStore};
++
++/// The colors offered for a drive in Settings (RGB).
++pub(crate) const PRESETS: [u32; 8] = [
++    0xE8_A3_3D, 0xE2_5C_5C, 0x4F_9D_E8, 0x4C_BF_7A, 0xA8_7B_E8, 0x3E_C6_C6, 0xE8_7B_C4, 0x9A_A5_B1,
++];
++
++/// The letter a path is known by: its drive's (`X:\...`), or a share's server's first one.
++pub(crate) fn mark(path: &Path) -> Option<char> {
++    let text = path.to_str()?;
++    let mut chars = text.chars();
++    let first = chars.next()?;
++    if first.is_ascii_alphabetic() && chars.next() == Some(':') {
++        return Some(first.to_ascii_uppercase());
++    }
++    text.strip_prefix(r"\\")
++        .and_then(|rest| rest.chars().next())
++        .map(|c| c.to_ascii_uppercase())
++}
++
++/// The letter's own color: hues spread by the golden angle, so neighbouring letters differ.
++pub(crate) fn auto_color(letter: char) -> Hsla {
++    let n = f32::from(u8::try_from(letter).unwrap_or(b'A').saturating_sub(b'A'));
++    gpui::hsla((n * 0.381_966).fract(), 0.65, 0.62, 1.)
++}
++
++/// The color picked for the letter, or its own.
++pub(crate) fn color(letter: char, s: &Settings) -> Hsla {
++    s.drive_color_overrides
++        .get(&letter.to_string())
++        .map_or_else(|| auto_color(letter), |&rgb| gpui::rgb(rgb).into())
++}
++
++/// A tab's color, unless drive colors are off.
++pub(crate) fn tab_tint(path: Option<&Path>, cx: &mut App) -> Option<Hsla> {
++    let s = &SettingsStore::global(cx).read(cx).settings;
++    if s.drive_colors == DriveColors::Off {
++        return None;
++    }
++    path.and_then(mark).map(|l| color(l, s))
++}
++
++/// The folder icons' color in a pane showing `path`, when they are colored too.
++pub(crate) fn folder_tint(path: Option<&Path>, cx: &mut App) -> Option<Hsla> {
++    let s = &SettingsStore::global(cx).read(cx).settings;
++    if s.drive_colors != DriveColors::TabsAndFolders {
++        return None;
++    }
++    path.and_then(mark).map(|l| color(l, s))
++}
++
++/// The drive letters present now.
++pub(crate) fn letters() -> Vec<char> {
++    #[cfg(windows)]
++    {
++        // SAFETY: no arguments; returns a bit mask.
++        let mask = unsafe { windows::Win32::Storage::FileSystem::GetLogicalDrives() };
++        (0..26u8)
++            .filter(|i| mask & (1 << i) != 0)
++            .map(|i| char::from(b'A' + i))
++            .collect()
++    }
++    #[cfg(not(windows))]
++    {
++        Vec::new()
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn marks() {
++        assert_eq!(mark(Path::new(r"x:\Marketing")), Some('X'));
++        assert_eq!(mark(Path::new(r"\\nas\share")), Some('N'));
++        assert_eq!(mark(Path::new("relative")), None);
++        assert_ne!(auto_color('C'), auto_color('D'));
++    }
++}
+diff --git a/crates/app/src/explorer.rs b/crates/app/src/explorer.rs
+index 7ce45ac..afc8736 100644
+--- a/crates/app/src/explorer.rs
++++ b/crates/app/src/explorer.rs
+@@ -128,7 +128,7 @@ pub(crate) use ops::{changes_share_list, typing_problem};
+ pub(crate) use view::buttons::{caption_buttons, ghost_button, ghost_button_signal};
+ #[cfg(test)]
+ pub(crate) use view::cells::{date_cell, location_box};
+-pub(crate) use view::cells::{entry_visual, kind_icon};
++pub(crate) use view::cells::{entry_visual, kind_icon, tinted_folder};
+ pub(crate) use view::toasts::error_toast_keyed;
+ 
+ use crate::bench::Bench;
+diff --git a/crates/app/src/explorer/columns.rs b/crates/app/src/explorer/columns.rs
+index 8c32308..cee03f8 100644
+--- a/crates/app/src/explorer/columns.rs
++++ b/crates/app/src/explorer/columns.rs
+@@ -373,6 +373,7 @@ impl Explorer {
+         let dir = listing.model.path.clone();
+         let here = self.current_path().map(Path::to_path_buf);
+         let shares = super::view::cells::lists_shares(Some(&dir));
++        let tint = crate::drive_colors::folder_tint(Some(&dir), cx);
+         // System icons for .exe/.lnk/.ico like the middle column, loaded after it so they don't
+         // compete.
+         let images: Vec<Option<Arc<gpui::RenderImage>>> = if self.media_ok(&dir, cx) {
+@@ -451,6 +452,7 @@ impl Explorer {
+                         theme::icon(),
+                         theme::icon(),
+                         self.measured.ui_scale,
++                        tint,
+                     ))
+                     .child(
+                         div()
+diff --git a/crates/app/src/explorer/events.rs b/crates/app/src/explorer/events.rs
+index 18243a0..8980e08 100644
+--- a/crates/app/src/explorer/events.rs
++++ b/crates/app/src/explorer/events.rs
+@@ -214,6 +214,8 @@ impl Explorer {
+                 self.hidden_count = hidden_count;
+                 self.showing_cached = cached;
+                 if complete {
++                    self.photo_folder_view(cx);
++                    self.warm_background_menu(cx);
+                     self.refresh_landed(generation, cx);
+                     self.last_timing = Some(timing);
+                     if self.metrics.first_listing.is_none() {
+diff --git a/crates/app/src/explorer/folder_view.rs b/crates/app/src/explorer/folder_view.rs
+index f2535fa..3e7480d 100644
+--- a/crates/app/src/explorer/folder_view.rs
++++ b/crates/app/src/explorer/folder_view.rs
+@@ -77,6 +77,9 @@ pub(super) struct State {
+     /// Last seen default sort, view and icon size. Tabs still on the old defaults follow when
+     /// settings change.
+     defaults: Defaults,
++    /// A folder just opened with no view remembered: its first full listing may switch it to
++    /// thumbnails when it is mostly pictures (`photo_folder_view`).
++    photo_check: bool,
+ }
+ 
+ /// The Settings defaults of a folder's view: sort, view, and the size icons come in.
+@@ -91,6 +94,7 @@ impl State {
+             resets: store.resets(),
+             loaded: store.loaded(),
+             defaults,
++            photo_check: false,
+         }
+     }
+ 
+@@ -164,6 +168,7 @@ impl Explorer {
+             None => self.unremembered_view(target),
+         };
+         self.folder_view.applied = remembered.is_some();
++        self.folder_view.photo_check = remembered.is_none();
+         self.folder_view.downloads = remembered.is_none() && self.is_downloads(target);
+         // Only the field: the listing about to be requested comes sorted this way, and the folder
+         // being left shouldn't be re-sorted for the moment it stays on screen.
+@@ -353,6 +358,41 @@ impl Explorer {
+         self.apply_sort(sort, cx);
+     }
+ 
++    /// The first full listing of a folder with no view remembered: mostly pictures (at least 3
++    /// files, 60% of them images or videos) shows thumbnails, as File Explorer does for picture
++    /// folders. Not recorded: a view picked by hand still wins and is remembered.
++    pub(super) fn photo_folder_view(&mut self, cx: &mut Context<Self>) {
++        if !std::mem::take(&mut self.folder_view.photo_check)
++            || self.search.mode
++            || self.view_mode != self.folder_view.defaults.1
++            || self.view_mode == ViewMode::Icons
++            || !crate::settings::SettingsStore::global(cx)
++                .read(cx)
++                .settings
++                .photo_folders_as_icons
++        {
++            return;
++        }
++        let Some(model) = self.model.as_ref() else {
++            return;
++        };
++        let (mut files, mut pictures) = (0usize, 0usize);
++        for entry in model.entries.iter() {
++            match arke_core::filetype::file_kind(entry) {
++                arke_core::filetype::FileKind::Folder => {}
++                arke_core::filetype::FileKind::Image | arke_core::filetype::FileKind::Video => {
++                    files += 1;
++                    pictures += 1;
++                }
++                _ => files += 1,
++            }
++        }
++        if files >= 3 && pictures * 10 >= files * 6 {
++            self.set_view_mode(ViewMode::Icons, cx);
++            cx.notify();
++        }
++    }
++
+     /// Switch the folder shown to `sort`, `view` and `icons` without recording anything.
+     fn show_view(
+         &mut self,
+diff --git a/crates/app/src/explorer/menu.rs b/crates/app/src/explorer/menu.rs
+index ee555dc..df9c4d2 100644
+--- a/crates/app/src/explorer/menu.rs
++++ b/crates/app/src/explorer/menu.rs
+@@ -189,6 +189,8 @@ pub(crate) enum MenuCommand {
+     SortBy(arke_core::SortColumn),
+     /// Background menu "Sort by": ascending (`true`) or descending.
+     SortDirection(bool),
++    /// Background menu "Sort by": group the rows by the sort column, on or off.
++    ToggleGroupRows,
+     RevealInExplorer,
+     MoreOptions,
+     /// Pin or unpin (the current folder if nothing is selected). Goes to the tiles if one is free,
+@@ -214,6 +216,9 @@ pub(crate) enum MenuCommand {
+     /// A pinned Windows command known to show here, drawn before its source has answered
+     /// (#278), by index in the menu's `coming` list. Clicked, it runs once the source is in.
+     PinPending(usize),
++    /// A row of the Windows menu as it was last time, drawn while this one is read, by index
++    /// in the menu's `ahead_paths`. Clicked, the row of the same name runs once the menu is in.
++    ShellAhead(usize),
+     /// Cloud files: toggle "Always keep on this device".
+     KeepOnDevice,
+     /// Windows "Open with" dialog.
+@@ -762,6 +767,16 @@ pub(crate) struct ContextMenu {
+     pub(super) coming: Vec<String>,
+     /// A pinned row clicked before its source answered: run when it is in.
+     pending: Option<String>,
++    /// While expanded and read: the items as they were last time for this kind of target,
++    /// drawn at once in place of empty rows (`windows_menu::ahead_rows`).
++    ahead_rows: Vec<MenuEntry>,
++    /// `ahead_rows` were read for this very key (not borrowed from another kind of target): its
++    /// rows the menu no longer has stay, greyed, instead of disappearing.
++    ahead_exact: bool,
++    /// The label path of each `ShellAhead` row.
++    ahead_paths: Vec<Vec<SharedString>>,
++    /// A `ShellAhead` row clicked before the menu was in: the row of that path runs when it is.
++    pending_ahead: Option<Vec<SharedString>>,
+     /// A file's "Open with" submenu (#821): the apps Windows offers for its type, by place
+     /// (`OpenWithType`), once read; read when the submenu first opens.
+     type_apps: Vec<crate::shell::TypeApp>,
+@@ -804,6 +819,11 @@ pub(crate) struct EarlyMenu {
+     menu: ContextMenu,
+     events: Vec<ShellMenuEvent>,
+     made: std::time::Instant,
++    /// The folder shown when it was made: an empty-space menu is only for that folder.
++    folder: Option<std::path::PathBuf>,
++    /// Read ahead for the empty space of the folder just opened (`warm_background_menu`):
++    /// waits for a right click as long as the folder stays.
++    warm: bool,
+ }
+ 
+ impl EarlyMenu {
+@@ -871,6 +891,10 @@ impl ContextMenu {
+             packaged: Vec::new(),
+             coming: Vec::new(),
+             pending: None,
++            ahead_rows: Vec::new(),
++            ahead_exact: false,
++            ahead_paths: Vec::new(),
++            pending_ahead: None,
+             type_apps: Vec::new(),
+             type_apps_asked: false,
+             serial: NEXT_MENU.fetch_add(1, Ordering::Relaxed),
+diff --git a/crates/app/src/explorer/menu/build.rs b/crates/app/src/explorer/menu/build.rs
+index 8d331cd..1556a0e 100644
+--- a/crates/app/src/explorer/menu/build.rs
++++ b/crates/app/src/explorer/menu/build.rs
+@@ -169,11 +169,13 @@ impl Explorer {
+         cx: &mut Context<Self>,
+     ) {
+         let targets = self.menu_targets();
++        let folder = self.display_path().map(std::path::Path::to_path_buf);
+         let (mut menu, early_events) = match self.context_menu.early.take() {
+             Some(early)
+                 if early.menu.targets == targets
+                     && early.menu.extended == extended
+-                    && early.made.elapsed() < EARLY_MENU_FOR =>
++                    && early.folder == folder
++                    && (early.warm || early.made.elapsed() < EARLY_MENU_FOR) =>
+             {
+                 (early.menu, early.events)
+             }
+@@ -197,6 +199,16 @@ impl Explorer {
+     /// A right press on items: makes their menu now, reading the Windows menu while the button
+     /// is down, to show on release (`open_context_menu`). Replaces one made before.
+     pub(super) fn make_early_menu(&mut self, shift: bool, cx: &mut Context<Self>) {
++        // The same menu already read ahead (empty space of this folder): keep it.
++        let targets = self.menu_targets();
++        let folder = self.display_path().map(std::path::Path::to_path_buf);
++        if !shift
++            && self.context_menu.early.as_ref().is_some_and(|e| {
++                e.warm && e.folder == folder && e.menu.targets == targets && !e.menu.extended
++            })
++        {
++            return;
++        }
+         if let Some(early) = self.context_menu.early.take() {
+             self.drop_early_menu(early);
+         }
+@@ -209,6 +221,44 @@ impl Explorer {
+                 menu,
+                 events: Vec::new(),
+                 made: std::time::Instant::now(),
++                folder: self.display_path().map(std::path::Path::to_path_buf),
++                warm: false,
++            });
++        }
++    }
++
++    /// The folder's empty-space menu read ahead, as soon as the folder is open and nothing is
++    /// selected: a right click on empty space then shows it whole at once, instead of waiting
++    /// most of a second for the other programs' items.
++    pub(in crate::explorer) fn warm_background_menu(&mut self, cx: &mut Context<Self>) {
++        if self.search.mode
++            || self.context_menu.open.is_some()
++            || !self.selection.is_empty()
++            || self.model.is_none()
++            || !self.services.shell.shell_menu_prefetch()
++        {
++            return;
++        }
++        let folder = self.display_path().map(std::path::Path::to_path_buf);
++        if self
++            .context_menu
++            .early
++            .as_ref()
++            .is_some_and(|e| e.warm && e.folder == folder)
++        {
++            return;
++        }
++        if let Some(early) = self.context_menu.early.take() {
++            self.drop_early_menu(early);
++        }
++        let menu = self.make_context_menu(Point::default(), false, cx);
++        if menu.shell_request.is_some() {
++            self.context_menu.early = Some(EarlyMenu {
++                menu,
++                events: Vec::new(),
++                made: std::time::Instant::now(),
++                folder,
++                warm: true,
+             });
+         }
+     }
+@@ -278,10 +328,14 @@ impl Explorer {
+             .map(|e| t!("menu.redo_op", op = t!(e.verb)).into_owned());
+         let (hidden, order) = {
+             let settings = &SettingsStore::global(cx).read(cx).settings;
+-            (
+-                settings.menu_hidden.clone(),
+-                crate::menu_order::ranks(&settings.menu_order),
+-            )
++            // "Only the Windows menu" shows "More options" expanded, even with it switched off.
++            let hidden = settings
++                .menu_hidden
++                .iter()
++                .filter(|k| !(settings.menu_native_only && *k == "more_options"))
++                .cloned()
++                .collect::<Vec<_>>();
++            (hidden, crate::menu_order::ranks(&settings.menu_order))
+         };
+         let apps = open_with_list(&SettingsStore::global(cx).read(cx).settings);
+         let cloud = self.cloud_state(&targets);
+@@ -342,6 +396,31 @@ impl Explorer {
+         if row.is_some_and(|row| row.toggles_folded()) && self.pane.pair_toggles {
+             add_rows(&mut entries, self.dual_toggle_items());
+         }
++        // "Only the Windows menu": nothing of Arke's own, the Windows menu's items in its place.
++        let native = SettingsStore::global(cx).read(cx).settings.menu_native_only;
++        let entries = if native
++            && entries
++                .iter()
++                .any(|e| matches!(e, MenuEntry::Submenu { shell: true, .. }))
++        {
++            let mut kept: Vec<MenuEntry> = Vec::new();
++            // Empty space: View and Sort by stay on top, as in File Explorer's menu.
++            if targets.is_empty() {
++                kept.push(self.view_submenu());
++                if !self.search.mode {
++                    kept.push(self.sort_submenu());
++                }
++                kept.push(MenuEntry::Separator);
++            }
++            kept.extend(
++                entries
++                    .into_iter()
++                    .filter(|e| matches!(e, MenuEntry::Submenu { shell: true, .. })),
++            );
++            kept
++        } else {
++            entries
++        };
+         let mut menu = ContextMenu::new(position, entries, cx.focus_handle(), targets);
+         // Shift held, as File Explorer: the Windows menu includes commands registered to show
+         // only then (#272).
+@@ -357,7 +436,7 @@ impl Explorer {
+         // place until they are read.
+         let expand = menu.shell_slot.is_some() && {
+             let settings = &SettingsStore::global(cx).read(cx).settings;
+-            settings.expand_more_options
++            settings.expand_more_options || settings.menu_native_only
+         };
+         if expand {
+             let settings = &SettingsStore::global(cx).read(cx).settings;
+@@ -513,6 +592,13 @@ impl Explorer {
+                 C::SortDirection(false),
+                 !sort.ascending,
+             ),
++            MenuEntry::Separator,
++            checked_item(
++                lab("group_rows", t!("settings.group_rows")),
++                None,
++                C::ToggleGroupRows,
++                self.display.group_rows,
++            ),
+         ]);
+         let label = t!("settings.sort_by");
+         let access = own_access("sort_by", &label, None);
+diff --git a/crates/app/src/explorer/menu/commands.rs b/crates/app/src/explorer/menu/commands.rs
+index f51ce0f..e4fb4fa 100644
+--- a/crates/app/src/explorer/menu/commands.rs
++++ b/crates/app/src/explorer/menu/commands.rs
+@@ -35,6 +35,14 @@ impl Explorer {
+             }
+             return;
+         }
++        if let C::ShellAhead(ix) = command {
++            // Drawn from last time: the row of the same name runs once the menu is in
++            // (`run_pending_ahead`).
++            if let Some(menu) = self.context_menu.open.as_mut() {
++                menu.pending_ahead = menu.ahead_paths.get(ix).cloned();
++            }
++            return;
++        }
+         let keep = match command {
+             MenuCommand::Shell(_) => self
+                 .context_menu
+@@ -148,6 +156,11 @@ impl Explorer {
+             C::ViewPhotos => self.view_photos(&crate::explorer::ViewPhotos, window, cx),
+             C::SortBy(column) => self.pick_sort_column(column, cx),
+             C::SortDirection(ascending) => self.pick_sort_direction(ascending, cx),
++            C::ToggleGroupRows => {
++                crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
++                    store.update(|st| st.group_rows = !st.group_rows, cx);
++                });
++            }
+             C::CopyPath => self.copy_paths(&targets),
+             C::CopyRelativePath => self.copy_relative_paths(&targets),
+             C::CopyAddress => self.copy_address(&targets),
+@@ -303,7 +316,7 @@ impl Explorer {
+                 }
+             }
+             // Disabled rows like "Loading..."; never executed.
+-            C::DropCancel | C::MoreOptions | C::PinPending(_) => {}
++            C::DropCancel | C::MoreOptions | C::PinPending(_) | C::ShellAhead(_) => {}
+             C::Shell(id) => {
+                 if let Some(session) = menu.shell_session {
+                     self.invoke_shell_menu(session, id, others, menu.position, window);
+diff --git a/crates/app/src/explorer/menu/keys.rs b/crates/app/src/explorer/menu/keys.rs
+index e24eb14..08063b7 100644
+--- a/crates/app/src/explorer/menu/keys.rs
++++ b/crates/app/src/explorer/menu/keys.rs
+@@ -299,6 +299,7 @@ impl Explorer {
+             window.focus(&self.list_focus, cx);
+             cx.notify();
+         }
++        self.warm_background_menu(cx);
+     }
+ 
+     /// Menu closed without a choice: release the background Windows menus too (fire and forget).
+diff --git a/crates/app/src/explorer/menu/windows_menu.rs b/crates/app/src/explorer/menu/windows_menu.rs
+index d16f13d..02f05df 100644
+--- a/crates/app/src/explorer/menu/windows_menu.rs
++++ b/crates/app/src/explorer/menu/windows_menu.rs
+@@ -98,6 +98,7 @@ impl ContextMenu {
+         };
+         self.expanded = true;
+         self.loading_rows = rows.max(1);
++        (self.ahead_rows, self.ahead_exact) = ahead_rows(&self.ahead_key(), &mut self.ahead_paths);
+         self.pin_tip = tip;
+         self.pin_flash = tip;
+         // The one row of the submenu stands for the whole block until the block is built.
+@@ -117,6 +118,48 @@ impl ContextMenu {
+         }
+     }
+ 
++    /// What the rows drawn ahead are remembered by: the kind of target, and for one file its
++    /// extension (an image's menu has other items than a document's).
++    fn ahead_key(&self) -> String {
++        let kind = self.target_kind();
++        match self.targets.as_slice() {
++            [(path, false)] => format!(
++                "{kind}:{}",
++                path.extension()
++                    .map(|e| e.to_string_lossy().to_lowercase())
++                    .unwrap_or_default()
++            ),
++            _ => kind.to_owned(),
++        }
++    }
++
++    /// Remembers the items as they came in (expanded), to draw them at once next time.
++    fn remember_ahead(&self) {
++        let Some(slot) = self.shell_slot.filter(|_| self.expanded) else {
++            return;
++        };
++        let end = (slot + self.inline_len).min(self.entries.len());
++        let rows: Vec<MenuEntry> = self.entries[slot..end]
++            .iter()
++            .filter(|e| {
++                !matches!(e, MenuEntry::Item(i) if !i.enabled && matches!(i.command, MenuCommand::MoreOptions))
++            })
++            .cloned()
++            .collect();
++        let key = self.ahead_key();
++        let kind = self.target_kind().to_owned();
++        AHEAD.with(|a| {
++            let mut a = a.borrow_mut();
++            load_skeletons(&mut a);
++            // Also as the kind's rows: a file type never opened yet gets these meanwhile.
++            if key != kind {
++                a.insert(kind, rows.clone());
++            }
++            a.insert(key, rows);
++            save_skeletons(&a);
++        });
++    }
++
+     /// While expanded: how many rows of the main menu the items take, separators aside.
+     pub(super) fn inline_count(&self) -> usize {
+         let Some(slot) = self.shell_slot else {
+@@ -133,6 +176,9 @@ impl ContextMenu {
+     /// What the block of the items in the main menu holds now: empty rows while they are read,
+     /// then the rows of `source` without the ones pinned to the top.
+     fn inline_rows(&self) -> Vec<MenuEntry> {
++        if self.shell_request.is_some() && !self.ahead_rows.is_empty() {
++            return self.ahead_rows.clone();
++        }
+         if self.shell_request.is_some() {
+             return (0..self.loading_rows)
+                 .map(|ix| {
+@@ -162,6 +208,36 @@ impl ContextMenu {
+         if matches!(rows.last(), Some(MenuEntry::Separator)) {
+             rows.pop();
+         }
++        // Rows from last time the menu came without (a program off, or still being read): greyed
++        // at the end, not dropped, so the menu keeps its shape.
++        if self.ahead_exact {
++            let have: Vec<String> = self
++                .source
++                .iter()
++                .filter_map(row_label)
++                .map(|l| pin_key(&[l]))
++                .collect();
++            let stale: Vec<MenuEntry> = self
++                .ahead_rows
++                .iter()
++                .filter_map(row_label)
++                .filter(|l| !have.contains(&pin_key(&[l])))
++                .map(|l| {
++                    MenuEntry::Item(super::text_row(
++                        l.to_owned().into(),
++                        None,
++                        MenuCommand::ShellAhead(usize::MAX),
++                        false,
++                    ))
++                })
++                .collect();
++            if !stale.is_empty() && !self.source.is_empty() {
++                if !rows.is_empty() {
++                    rows.push(MenuEntry::Separator);
++                }
++                rows.extend(stale);
++            }
++        }
+         if rows.is_empty() && !self.source.is_empty() {
+             rows.push(placeholder(t!("menu.no_more_options")));
+         }
+@@ -483,7 +559,11 @@ impl Explorer {
+         if let Some((kind, count)) = learned {
+             remember_rows(kind, count, cx);
+         }
++        if menu.shell_session.is_some() {
++            menu.remember_ahead();
++        }
+         self.run_pending_pin(cx);
++        self.run_pending_ahead(cx);
+         let Some(menu) = self.context_menu.open.as_mut() else {
+             return;
+         };
+@@ -506,6 +586,45 @@ impl Explorer {
+         self.fill_left_filling(&filling);
+     }
+ 
++    /// A row drawn from last time clicked before the menu was in: runs the row of the same name
++    /// now, or opens its submenu; nothing when the menu no longer has it.
++    pub(super) fn run_pending_ahead(&mut self, cx: &mut Context<Self>) {
++        let Some(menu) = self.context_menu.open.as_mut() else {
++            return;
++        };
++        let Some(path) = menu.pending_ahead.take() else {
++            return;
++        };
++        let Some(slot) = menu.shell_slot else {
++            return;
++        };
++        let end = (slot + menu.inline_len).min(menu.entries.len());
++        let mut rows: &[MenuEntry] = &menu.entries[slot..end];
++        let mut command = None;
++        for (depth, label) in path.iter().enumerate() {
++            let last = depth + 1 == path.len();
++            let found = rows.iter().find(|e| match e {
++                MenuEntry::Item(i) => &i.label == label,
++                MenuEntry::Submenu { label: l, .. } => l == label,
++                _ => false,
++            });
++            match found {
++                Some(MenuEntry::Item(i)) if last && i.enabled => command = Some(i.command),
++                Some(MenuEntry::Submenu { children, .. }) if !last => rows = children,
++                _ => break,
++            }
++        }
++        let (Some(command), Some(owner)) = (command, menu.owner) else {
++            return;
++        };
++        let this = cx.entity();
++        cx.defer(move |cx| {
++            let _ = owner.update(cx, |_, window, cx| {
++                this.update(cx, |this, cx| this.run_menu_command(command, window, cx));
++            });
++        });
++    }
++
+     /// A pinned row clicked before its source answered: runs it now that it is in, or forgets it
+     /// once the whole Windows menu has come without it.
+     pub(super) fn run_pending_pin(&mut self, cx: &mut Context<Self>) {
+@@ -641,6 +760,170 @@ pub(super) fn shell_rows_mut<'a>(
+     }
+ }
+ 
++thread_local! {
++    /// The expanded items as last read, by [`ContextMenu::ahead_key`]: drawn at once the next
++    /// time while the menu host reads them again (it takes the extensions most of a second).
++    static AHEAD: std::cell::RefCell<std::collections::HashMap<String, Vec<MenuEntry>>> =
++        std::cell::RefCell::default();
++}
++
++/// The rows remembered for `key`, each item made a `ShellAhead` row (its label path pushed to
++/// `paths`) and each submenu filled with its remembered rows.
++/// With it: whether they are this key's own (`false` when borrowed from another kind, so that a
++/// target never seen yet still opens with rows, never with an empty box).
++fn ahead_rows(key: &str, paths: &mut Vec<Vec<gpui::SharedString>>) -> (Vec<MenuEntry>, bool) {
++    fn ghost(
++        rows: &[MenuEntry],
++        parent: &[gpui::SharedString],
++        paths: &mut Vec<Vec<gpui::SharedString>>,
++    ) -> Vec<MenuEntry> {
++        rows.iter()
++            .map(|row| match row {
++                MenuEntry::Item(item) => {
++                    let mut item = item.clone();
++                    let mut path = parent.to_vec();
++                    path.push(item.label.clone());
++                    item.command = MenuCommand::ShellAhead(paths.len());
++                    paths.push(path);
++                    MenuEntry::Item(item)
++                }
++                MenuEntry::Submenu {
++                    label,
++                    access,
++                    enabled,
++                    icon,
++                    glyph,
++                    children,
++                    shell,
++                    key,
++                    pin,
++                    ..
++                } => {
++                    let mut path = parent.to_vec();
++                    path.push(label.clone());
++                    MenuEntry::Submenu {
++                        label: label.clone(),
++                        access: access.clone(),
++                        enabled: *enabled,
++                        icon: icon.clone(),
++                        glyph: *glyph,
++                        children: ghost(children, &path, paths),
++                        shell: *shell,
++                        lazy: None,
++                        key: *key,
++                        pin: pin.clone(),
++                    }
++                }
++                other => other.clone(),
++            })
++            .collect()
++    }
++    paths.clear();
++    AHEAD.with(|a| {
++        let mut a = a.borrow_mut();
++        load_skeletons(&mut a);
++        // A file type not seen yet: the rows of any file (the kind before `:`); no file yet at
++        // all: a folder's, and the other way round.
++        let kind = key.split(':').next().unwrap_or(key);
++        let other = match kind {
++            "file" => Some("folder"),
++            "folder" => Some("file"),
++            _ => None,
++        };
++        a.get(key)
++            .map(|rows| (rows, true))
++            .or_else(|| a.get(kind).map(|rows| (rows, false)))
++            .or_else(|| other.and_then(|o| a.get(o)).map(|rows| (rows, false)))
++            .map(|(rows, exact)| (ghost(rows, &[], paths), exact))
++            .unwrap_or_default()
++    })
++}
++
++/// The label of an item or a submenu row.
++fn row_label(row: &MenuEntry) -> Option<&str> {
++    match row {
++        MenuEntry::Item(item) => Some(item.label.as_ref()),
++        MenuEntry::Submenu { label, .. } => Some(label.as_ref()),
++        _ => None,
++    }
++}
++
++/// Where the rows drawn ahead are kept between runs: labels only, the icons come with the read.
++fn skeleton_file() -> Option<std::path::PathBuf> {
++    std::env::var_os("LOCALAPPDATA")
++        .map(|d| std::path::PathBuf::from(d).join("Arke").join("menu-ahead.json"))
++}
++
++thread_local! {
++    static SKELETONS_LOADED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
++}
++
++/// Fills `rows` from the file once per run, so the first menu after a start has its rows too.
++fn load_skeletons(rows: &mut std::collections::HashMap<String, Vec<MenuEntry>>) {
++    if SKELETONS_LOADED.with(|l| l.replace(true)) {
++        return;
++    }
++    fn entries(v: &serde_json::Value) -> Vec<MenuEntry> {
++        v.as_array()
++            .into_iter()
++            .flatten()
++            .filter_map(|row| {
++                let label: gpui::SharedString = row.get("l")?.as_str()?.to_owned().into();
++                Some(match row.get("c") {
++                    Some(children) => MenuEntry::Submenu {
++                        label,
++                        access: None,
++                        enabled: true,
++                        icon: None,
++                        glyph: None,
++                        children: entries(children),
++                        shell: true,
++                        lazy: None,
++                        key: None,
++                        pin: None,
++                    },
++                    None => MenuEntry::Item(super::text_row(
++                        label,
++                        None,
++                        MenuCommand::MoreOptions,
++                        true,
++                    )),
++                })
++            })
++            .collect()
++    }
++    let Some(text) = skeleton_file().and_then(|f| std::fs::read_to_string(f).ok()) else {
++        return;
++    };
++    let Ok(serde_json::Value::Object(map)) = serde_json::from_str(&text) else {
++        return;
++    };
++    for (key, v) in map {
++        rows.entry(key).or_insert_with(|| entries(&v));
++    }
++}
++
++fn save_skeletons(rows: &std::collections::HashMap<String, Vec<MenuEntry>>) {
++    fn tree(rows: &[MenuEntry]) -> serde_json::Value {
++        rows.iter()
++            .filter_map(|row| match row {
++                MenuEntry::Item(item) => Some(serde_json::json!({ "l": item.label.as_ref() })),
++                MenuEntry::Submenu {
++                    label, children, ..
++                } => Some(serde_json::json!({ "l": label.as_ref(), "c": tree(children) })),
++                _ => None,
++            })
++            .collect()
++    }
++    let map: serde_json::Map<String, serde_json::Value> =
++        rows.iter().map(|(k, v)| (k.clone(), tree(v))).collect();
++    if let Some(file) = skeleton_file()
++        && let Ok(text) = serde_json::to_string(&map)
++    {
++        let _ = std::fs::write(file, text);
++    }
++}
++
+ /// Remembers how many rows the expanded items had for this kind of target, if that changed.
+ fn remember_rows(kind: &'static str, count: usize, cx: &mut Context<Explorer>) {
+     let count = u32::try_from(count).unwrap_or(u32::MAX);
+diff --git a/crates/app/src/explorer/top_bar.rs b/crates/app/src/explorer/top_bar.rs
+index aa899b7..4d37d3b 100644
+--- a/crates/app/src/explorer/top_bar.rs
++++ b/crates/app/src/explorer/top_bar.rs
+@@ -641,7 +641,13 @@ impl Explorer {
+         .into_any_element();
+         let info = match fold.selection {
+             Some(layout) if selecting => self.render_selection_actions(layout, cx),
+-            _ => self.render_folder_actions(self.compact_bar(), cx),
++            _ => {
++                let icons_only = crate::settings::SettingsStore::global(cx)
++                    .read(cx)
++                    .settings
++                    .bar_icons_only;
++                self.render_folder_actions(icons_only || self.compact_bar(), cx)
++            }
+         };
+         let view = self
+             .render_view_controls(&fold, window, cx)
+diff --git a/crates/app/src/explorer/view/cells.rs b/crates/app/src/explorer/view/cells.rs
+index 12decac..1443d74 100644
+--- a/crates/app/src/explorer/view/cells.rs
++++ b/crates/app/src/explorer/view/cells.rs
+@@ -246,8 +246,9 @@ pub(crate) fn entry_visual(
+     image_size: Pixels,
+     icon_size: Pixels,
+     scale: f32,
++    tint: Option<gpui::Hsla>,
+ ) -> AnyElement {
+-    let visual = plain_visual(entry, image, image_size, icon_size, scale);
++    let visual = plain_visual(entry, image, image_size, icon_size, scale, tint);
+     if entry.is_link() {
+         // Symlinks and junctions get Explorer's shortcut arrow.
+         return super::super::details::with_link_badge(visual, icon_size);
+@@ -267,6 +268,7 @@ pub(crate) fn listed_visual(
+     image_size: Pixels,
+     icon_size: Pixels,
+     scale: f32,
++    tint: Option<gpui::Hsla>,
+ ) -> AnyElement {
+     if share {
+         return crate::assets::tinted(Icon::NetDrive, icon_size, theme::text_muted());
+@@ -284,7 +286,7 @@ pub(crate) fn listed_visual(
+         }
+         return visual;
+     }
+-    entry_visual(entry, image, image_size, icon_size, scale)
++    entry_visual(entry, image, image_size, icon_size, scale, tint)
+ }
+ 
+ /// The current user's known folders (Desktop, Downloads, ...) in or under a folder being listed,
+@@ -459,6 +461,7 @@ fn plain_visual(
+     image_size: Pixels,
+     icon_size: Pixels,
+     scale: f32,
++    tint: Option<gpui::Hsla>,
+ ) -> AnyElement {
+     if let Some(image) = image {
+         // System icons are squares asked for at the size they are drawn at (the icon size on a
+@@ -476,7 +479,44 @@ fn plain_visual(
+             .object_fit(ObjectFit::Contain)
+             .into_any_element();
+     }
+-    kind_icon(file_kind(entry), icon_size)
++    match tint {
++        Some(color) if file_kind(entry) == FileKind::Folder => tinted_folder(icon_size, color),
++        _ => kind_icon(file_kind(entry), icon_size),
++    }
++}
++
++/// A folder icon in a drive's color (`crate::drive_colors`): the same layers, darker at the back.
++pub(crate) fn tinted_folder(size: Pixels, color: gpui::Hsla) -> AnyElement {
++    let layer = |icon: Icon, c: gpui::Hsla| {
++        svg()
++            .absolute()
++            .top_0()
++            .left_0()
++            .size(size)
++            .path(icon.path())
++            .text_color(c)
++    };
++    let dark = gpui::Hsla {
++        l: color.l * 0.72,
++        ..color
++    };
++    let light = gpui::Hsla {
++        l: (color.l + 0.12).min(0.95),
++        ..color
++    };
++    let base = div().relative().size(size).flex_none();
++    if size <= small_icon() {
++        return base
++            .child(layer(Icon::FolderBack, dark))
++            .child(layer(Icon::FolderFront, color))
++            .into_any_element();
++    }
++    let (_, paper, _) = theme::folder_depth_colors();
++    base.child(layer(Icon::FolderLgBack, dark))
++        .child(layer(Icon::FolderLgPaper, paper.into()))
++        .child(layer(Icon::FolderLgFront, color))
++        .child(layer(Icon::FolderLgLip, light))
++        .into_any_element()
+ }
+ 
+ /// A folder holding pictures in the icons view (#324): the large folder icon with its pictures,
+diff --git a/crates/app/src/explorer/view/list.rs b/crates/app/src/explorer/view/list.rs
+index 5852730..91c694f 100644
+--- a/crates/app/src/explorer/view/list.rs
++++ b/crates/app/src/explorer/view/list.rs
+@@ -480,6 +480,7 @@ impl Explorer {
+         let in_cloud = self.current_path().is_some_and(|p| self.in_cloud(p));
+         let sync = self.cloud.snapshot();
+         let shares = lists_shares(self.current_path());
++        let tint = crate::drive_colors::folder_tint(self.current_path(), cx);
+         // Skip the cursor ring when the only selected item is the cursor, to avoid doubling the
+         // selection background.
+         let single = self.selection.len() <= 1;
+@@ -543,6 +544,7 @@ impl Explorer {
+                                     theme::icon(),
+                                     theme::icon(),
+                                     self.measured.ui_scale,
++                                    tint,
+                                 ),
+                                 cx,
+                             ))
+@@ -788,6 +790,7 @@ impl Explorer {
+         let known_folders = self.known_folders(self.current_path(), &entries, start..end, cx);
+         let cursor = self.cursor;
+         let shares = lists_shares(self.current_path());
++        let tint = crate::drive_colors::folder_tint(self.current_path(), cx);
+         let single = self.selection.len() <= 1;
+         let renaming = self
+             .renaming
+@@ -873,6 +876,7 @@ impl Explorer {
+                                             tile.image,
+                                             tile.icon,
+                                             self.measured.ui_scale,
++                                            tint,
+                                         ),
+                                     })
+                                     .children(play),
+@@ -1278,6 +1282,7 @@ impl Explorer {
+                         theme::icon(),
+                         theme::icon(),
+                         self.measured.ui_scale,
++                        None,
+                     ))
+                     .child(
+                         div()
+diff --git a/crates/app/src/home.rs b/crates/app/src/home.rs
+index 73072d0..7677fb1 100644
+--- a/crates/app/src/home.rs
++++ b/crates/app/src/home.rs
+@@ -252,7 +252,8 @@ fn quick_h() -> gpui::Pixels {
+ }
+ /// Drive and network card size.
+ fn place_w() -> gpui::Pixels {
+-    crate::theme::scaled_px(260.)
++    // Two favorite cards and the gap between them: both rows keep one grid.
++    crate::theme::scaled_px(132. * 2. + 12.)
+ }
+ fn place_h() -> gpui::Pixels {
+     crate::theme::scaled_px(72.)
+@@ -855,19 +856,58 @@ impl HomePage {
+     }
+ 
+     /// Section heading, the same for every section: a heading screen readers can jump to, as
+-    /// Settings' are.
+-    fn section(title: impl Into<SharedString>) -> impl IntoElement {
++    /// Settings' are. A click folds the section to its heading or opens it again; the folded
++    /// ones are kept in the settings (`home_collapsed`).
++    fn section(
++        key: &'static str,
++        title: impl Into<SharedString>,
++        folded: bool,
++        cx: &mut Context<Self>,
++    ) -> impl IntoElement {
+         let title = title.into();
++        let hint = if folded {
++            t!("home.unfold")
++        } else {
++            t!("home.fold")
++        };
+         div()
+-            .id(SharedString::from(format!("home-section {title}")))
++            .id(SharedString::from(format!("home-section {key}")))
+             .a11y(gpui::Role::Heading, title.clone())
+             .aria_level(2)
+             .pt(theme::s_24())
+             .pb(theme::s_8())
+             .px(theme::s_4())
++            .flex()
++            .items_center()
++            .gap(theme::s_4())
++            .cursor_pointer()
+             .text_size(theme::fs_15())
+             .font_weight(theme::FW_STRONG)
++            .child(
++                svg()
++                    .path(Icon::ChevronRight.path())
++                    .size(theme::icon_sm())
++                    .text_color(theme::text_subtle())
++                    .with_transformation(gpui::Transformation::rotate(gpui::percentage(
++                        if folded { 0. } else { 0.25 },
++                    ))),
++            )
+             .child(title)
++            .tooltip(crate::workspace::tooltip(hint.into_owned()))
++            .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
++                SettingsStore::global(cx).update(cx, |store, cx| {
++                    store.update(
++                        |st| {
++                            if let Some(ix) = st.home_collapsed.iter().position(|k| k == key) {
++                                st.home_collapsed.remove(ix);
++                            } else {
++                                st.home_collapsed.push(key.to_owned());
++                            }
++                        },
++                        cx,
++                    );
++                });
++            }))
+     }
+ 
+     fn time_label(&self, used: SystemTime) -> String {
+@@ -1889,6 +1929,27 @@ impl Render for HomePage {
+             |items: Vec<AnyElement>| div().flex().flex_wrap().gap(theme::s_12()).children(items);
+         let has_quick = !quick.is_empty();
+         let has_net = !net.is_empty();
++        let folded = SettingsStore::global(cx)
++            .read(cx)
++            .settings
++            .home_collapsed
++            .clone();
++        let is_folded = |key: &str| folded.iter().any(|k| k == key);
++        let (fold_favorites, fold_drives, fold_network, fold_recent) = (
++            is_folded("favorites"),
++            is_folded("drives"),
++            is_folded("network"),
++            is_folded("recent"),
++        );
++        // Cards of a folded section are not drawn: the arrow keys skip them too.
++        self.spots.borrow_mut().retain(|s| {
++            !match s.section {
++                Section::Favorites => fold_favorites,
++                Section::Drives => fold_drives,
++                Section::Network => fold_network,
++                Section::Recent => fold_recent,
++            }
++        });
+         let page = div()
+             .id("home-scroll")
+             .key_context(CONTEXT)
+@@ -1944,17 +2005,28 @@ impl Render for HomePage {
+                             .flex_col()
+                             // No heading: the path bar above the page already says "Home" (#479).
+                             .when(has_quick, |d| {
+-                                d.child(Self::section(t!("sidebar.favorites")))
+-                                    .child(cards(quick))
++                                d.child(Self::section(
++                                    "favorites",
++                                    t!("sidebar.favorites"),
++                                    fold_favorites,
++                                    cx,
++                                ))
++                                .when(!fold_favorites, |d| d.child(cards(quick)))
+                             })
+-                            .child(Self::section(t!("home.drives")))
+-                            .child(cards(drives))
++                            .child(Self::section("drives", t!("home.drives"), fold_drives, cx))
++                            .when(!fold_drives, |d| d.child(cards(drives)))
+                             .when(has_net, |d| {
+-                                d.child(Self::section(t!("home.network"))).child(cards(net))
++                                d.child(Self::section(
++                                    "network",
++                                    t!("home.network"),
++                                    fold_network,
++                                    cx,
++                                ))
++                                .when(!fold_network, |d| d.child(cards(net)))
+                             })
+                             .when(self.show_recent, |d| {
+-                                d.child(Self::section(t!("home.recent")))
+-                                    .child(self.render_recent(cx))
++                                d.child(Self::section("recent", t!("home.recent"), fold_recent, cx))
++                                    .when(!fold_recent, |d| d.child(self.render_recent(cx)))
+                             }),
+                     ),
+             );
+diff --git a/crates/app/src/lib.rs b/crates/app/src/lib.rs
+index c15d6ee..2bf8a0b 100644
+--- a/crates/app/src/lib.rs
++++ b/crates/app/src/lib.rs
+@@ -131,6 +131,7 @@ mod update_route;
+ mod update_sig;
+ mod video_host;
+ mod whats_new;
++mod drive_colors;
+ mod window_place;
+ mod workspace;
+ 
+diff --git a/crates/app/src/plural.rs b/crates/app/src/plural.rs
+index ec40868..834d31e 100644
+--- a/crates/app/src/plural.rs
++++ b/crates/app/src/plural.rs
+@@ -7,7 +7,19 @@
+ /// Locale key for `count`: `<key>_one` for exactly one, `<key>_other` otherwise (including zero,
+ /// as in "0 items").
+ pub(crate) fn plural_key(key: &str, count: usize) -> String {
+-    let form = if count == 1 { "one" } else { "other" };
++    plural_key_in(key, count, &rust_i18n::locale())
++}
++
++/// [`plural_key`] for `locale`. Polish also has `<key>_few` for 2-4, 22-24, 32-34... (not
++/// 12-14): "2 pliki", but "5 plików", "12 plików".
++pub(crate) fn plural_key_in(key: &str, count: usize, locale: &str) -> String {
++    let form = if count == 1 {
++        "one"
++    } else if locale == "pl" && (2..=4).contains(&(count % 10)) && !(12..=14).contains(&(count % 100)) {
++        "few"
++    } else {
++        "other"
++    };
+     format!("{key}_{form}")
+ }
+ 
+@@ -39,6 +51,18 @@ mod tests {
+         assert_eq!(plural_key("extract.done", 21), "extract.done_other");
+     }
+ 
++    #[test]
++    fn polish_has_a_few_form() {
++        use super::plural_key_in;
++        assert_eq!(plural_key_in("x", 1, "pl"), "x_one");
++        assert_eq!(plural_key_in("x", 2, "pl"), "x_few");
++        assert_eq!(plural_key_in("x", 24, "pl"), "x_few");
++        assert_eq!(plural_key_in("x", 5, "pl"), "x_other");
++        assert_eq!(plural_key_in("x", 12, "pl"), "x_other");
++        assert_eq!(plural_key_in("x", 0, "pl"), "x_other");
++        assert_eq!(plural_key_in("x", 3, "en"), "x_other");
++    }
++
+     #[test]
+     fn english_reads_naturally_and_chinese_is_unchanged() {
+         let en = |n: usize| tn!("extract.done", n, locale = "en").into_owned();
+diff --git a/crates/app/src/recycle_bin.rs b/crates/app/src/recycle_bin.rs
+index 378c950..a886bca 100644
+--- a/crates/app/src/recycle_bin.rs
++++ b/crates/app/src/recycle_bin.rs
+@@ -2078,6 +2078,7 @@ impl RecycleBin {
+                         theme::icon(),
+                         theme::icon(),
+                         self.scale,
++                        None,
+                     ))
+                     .child(
+                         div()
+diff --git a/crates/app/src/settings.rs b/crates/app/src/settings.rs
+index 7af3c34..c8d0309 100644
+--- a/crates/app/src/settings.rs
++++ b/crates/app/src/settings.rs
+@@ -351,6 +351,18 @@ pub(crate) enum Material {
+     Solid,
+ }
+ 
++/// Where drive colors show (Polish patch).
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(rename_all = "snake_case")]
++pub(crate) enum DriveColors {
++    Off,
++    /// The tabs on top.
++    #[default]
++    Tabs,
++    /// The tabs and the folder icons in the list.
++    TabsAndFolders,
++}
++
+ /// Where a new window opens when no path is given.
+ #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+ #[serde(rename_all = "snake_case")]
+@@ -772,6 +784,7 @@ pub(crate) enum Language {
+     Ru,
+     Fr,
+     Ko,
++    Pl,
+ }
+ 
+ impl Language {
+@@ -792,6 +805,7 @@ impl Language {
+             Self::Ru => "ru".into(),
+             Self::Fr => "fr".into(),
+             Self::Ko => "ko".into(),
++            Self::Pl => "pl".into(),
+         }
+     }
+ }
+@@ -1111,6 +1125,19 @@ pub(crate) struct Settings {
+     /// The Windows and other programs' items of the context menu are shown in the main menu,
+     /// under a line, instead of inside "More options".
+     pub(crate) expand_more_options: bool,
++    /// The context menu is the Windows menu alone, expanded: Arke's own rows (icon row, Open,
++    /// New, split pane...) are left out.
++    pub(crate) menu_native_only: bool,
++    /// The pane bar's folder buttons (Paste, New folder) as icons only, their names in tooltips.
++    pub(crate) bar_icons_only: bool,
++    /// A folder opened with no view remembered that is mostly pictures shows thumbnails.
++    pub(crate) photo_folders_as_icons: bool,
++    /// Where drive colors show.
++    pub(crate) drive_colors: DriveColors,
++    /// Colors picked for drive letters (`"X"` -> RGB); the others have their own.
++    pub(crate) drive_color_overrides: std::collections::BTreeMap<String, u32>,
++    /// Home page sections folded to their heading (`favorites`, `drives`, `network`, `recent`).
++    pub(crate) home_collapsed: Vec<String>,
+     /// How many rows those items had when last read, by kind of target (`file`, `folder`,
+     /// `background`): the main menu keeps that many empty rows for them while they are read, so
+     /// it doesn't jump when they arrive.
+@@ -1298,6 +1325,12 @@ impl Default for Settings {
+             menu_pin_seen: std::collections::BTreeMap::new(),
+             pin_hint_seen: false,
+             expand_more_options: false,
++            menu_native_only: false,
++            bar_icons_only: false,
++            photo_folders_as_icons: true,
++            drive_colors: DriveColors::default(),
++            drive_color_overrides: std::collections::BTreeMap::new(),
++            home_collapsed: Vec::new(),
+             more_options_rows: std::collections::BTreeMap::new(),
+             mft_list: std::collections::BTreeMap::new(),
+             shortcuts: std::collections::BTreeMap::new(),
+diff --git a/crates/app/src/settings/read.rs b/crates/app/src/settings/read.rs
+index 5813cfa..189fe0f 100644
+--- a/crates/app/src/settings/read.rs
++++ b/crates/app/src/settings/read.rs
+@@ -110,7 +110,7 @@ settings! {
+         preview_width preview_split preview_info_hidden look_width look_height column_view_widths
+         show_type show_size show_extension show_attributes show_link_target show_dimensions
+         column_order decimal_sizes tray_icon menu_hidden menu_order menu_pinned menu_pin_owners
+-        menu_pin_types menu_pin_seen pin_hint_seen expand_more_options more_options_rows mft_list
++        menu_pin_types menu_pin_seen pin_hint_seen expand_more_options menu_native_only bar_icons_only photo_folders_as_icons drive_color_overrides more_options_rows mft_list
+         shortcuts recent_commands update_auto update_checked update_dismissed update_route
+         redirection_guard_by_policy taskbar_pins_id whats_new_auto whats_new_seen
+         whats_new_previewed open_with_extra autostart start_menu start_menu_offered
+@@ -118,9 +118,9 @@ settings! {
+     lenient:
+         tab_layout tab_strip_place new_tab last_tab density search_default theme dark_shade accent
+         tint material start_location sort_by folders default_view nav_scope language drag_default
+-        update_channel_choice;
++        update_channel_choice drive_colors;
+     sections:
+         collapsed_sections hidden_sections;
+     keys:
+-        sidebar_order pane_bar_order pane_bar_hidden nav_hidden nav_sidebar_top nav_pane_bar;
++        sidebar_order home_collapsed pane_bar_order pane_bar_hidden nav_hidden nav_sidebar_top nav_pane_bar;
+ }
+diff --git a/crates/app/src/workspace/menuprefs.rs b/crates/app/src/workspace/menuprefs.rs
+index 4d879f2..51a2db5 100644
+--- a/crates/app/src/workspace/menuprefs.rs
++++ b/crates/app/src/workspace/menuprefs.rs
+@@ -387,6 +387,14 @@ pub(crate) const MENU_PREFS: &[MenuPref] = &[
+     },
+ ];
+ 
++/// Keys of the entries that have a switch (can be turned off).
++pub(crate) fn switchable_keys() -> impl Iterator<Item = &'static str> {
++    MENU_PREFS
++        .iter()
++        .filter(|p| p.switch_id.is_some())
++        .map(|p| p.key)
++}
++
+ fn pref(key: &str) -> Option<&'static MenuPref> {
+     MENU_PREFS.iter().find(|p| p.key == key)
+ }
+@@ -1052,7 +1060,15 @@ fn preview_menu(s: &Settings) -> AnyElement {
+         };
+         rows = menu_order::arrange(rows, ranks, slot, || None);
+     }
+-    let shown = |k: &str| menu_order::CORE.contains(&k) || !hidden(s, k);
++    // "Only the Windows menu": the menu is "More options" alone.
++    if s.menu_native_only {
++        rows.retain(|r| r.as_ref().is_some_and(|r| r.key == Some("more_options")));
++    }
++    let shown = |k: &str| {
++        menu_order::CORE.contains(&k)
++            || !hidden(s, k)
++            || (s.menu_native_only && k == "more_options")
++    };
+     let mut kept: Vec<Option<PreviewRow>> = Vec::new();
+     for row in rows {
+         if row
+@@ -1089,7 +1105,7 @@ fn preview_menu(s: &Settings) -> AnyElement {
+         .border_1()
+         .border_color(theme::line())
+         // As the menu opens down from the pointer, most of the time: the icon row on top (#671).
+-        .child(preview_actions())
++        .when(!s.menu_native_only, |d| d.child(preview_actions()))
+         .children(kept.into_iter().map(preview_item))
+         .into_any_element()
+ }
+diff --git a/crates/app/src/workspace/render.rs b/crates/app/src/workspace/render.rs
+index 146479e..a00c234 100644
+--- a/crates/app/src/workspace/render.rs
++++ b/crates/app/src/workspace/render.rs
+@@ -551,8 +551,15 @@ impl Workspace {
+                     })
+                     .child({
+                         let strip_close = self.strip_close_shown(ix);
++                        // Too narrow for about six letters (last frame's width): the drive
++                        // letter stands for the title.
++                        let short = self
++                            .strip
++                            .scroll
++                            .bounds_for_item(ix)
++                            .is_some_and(|b| b.size.width < crate::theme::scaled_px(92.));
+                         self.sidebar
+-                            .update(cx, |s, cx| s.render_tab(ix, strip_close, cx))
++                            .update(cx, |s, cx| s.render_tab(ix, strip_close, short, cx))
+                     })
+                     .into_any_element()
+             })
+diff --git a/crates/app/src/workspace/settings_panel/arrangement.rs b/crates/app/src/workspace/settings_panel/arrangement.rs
+index 17b2d58..2ff32a4 100644
+--- a/crates/app/src/workspace/settings_panel/arrangement.rs
++++ b/crates/app/src/workspace/settings_panel/arrangement.rs
+@@ -7,7 +7,7 @@
+ use gpui::{AnyElement, ClickEvent, Context, SharedString, Window, div, prelude::*};
+ use rust_i18n::t;
+ 
+-use super::rows::{icon_col, set, sub_row, sub_row_with};
++use super::rows::{icon_col, set, sub_row, sub_row_with, switch};
+ use super::{Page, SettingsEvent, SettingsPanel};
+ use crate::a11y::A11yExt as _;
+ use crate::components::Button;
+@@ -19,6 +19,104 @@ const AREAS: [Area; 3] = [Area::Nav, Area::PaneBar, Area::Sidebar];
+ 
+ /// The row: its title with the two buttons, then the "Undo" line while a reset can be undone, then
+ /// the hidden items.
++/// Paste and New folder in the pane bar as icons only, their names in tooltips.
++pub(super) fn icons_only_row(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
++    sub_row(
++        t!("settings.bar_icons_only"),
++        switch("bar-icons-only", p.s.bar_icons_only, |st| {
++            st.bar_icons_only = !st.bar_icons_only;
++        }),
++    )
++}
++
++/// Folders that are mostly pictures open as thumbnails.
++pub(super) fn photo_folders_row(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
++    sub_row(
++        t!("settings.photo_folders_as_icons"),
++        switch("photo-folders-as-icons", p.s.photo_folders_as_icons, |st| {
++            st.photo_folders_as_icons = !st.photo_folders_as_icons;
++        }),
++    )
++}
++
++/// Where drive colors show: off, the tabs, or the tabs and the folders in the list.
++pub(super) fn drive_colors_row(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
++    use crate::settings::DriveColors;
++    sub_row(
++        t!("settings.drive_colors"),
++        super::rows::choice(
++            "drive-colors",
++            &[
++                (DriveColors::Off, t!("settings.drive_colors_off")),
++                (DriveColors::Tabs, t!("settings.drive_colors_tabs")),
++                (DriveColors::TabsAndFolders, t!("settings.drive_colors_all")),
++            ],
++            p.s.drive_colors,
++            |st, v| st.drive_colors = v,
++            p.ui,
++        ),
++    )
++}
++
++/// One line per drive present: its letter, the colors to pick from and its own ("Auto").
++pub(super) fn drive_color_picks(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
++    let chip = |id: usize, fill: gpui::Hsla, on: bool| {
++        div()
++            .id(("drive-color", id))
++            .size(theme::s_20())
++            .flex_none()
++            .rounded(theme::r_4())
++            .bg(fill)
++            .border_2()
++            .border_color(if on { theme::text() } else { theme::clear() })
++            .cursor_pointer()
++    };
++    let rows = crate::drive_colors::letters().into_iter().map(|letter| {
++        let key = letter.to_string();
++        let picked = p.s.drive_color_overrides.get(&key).copied();
++        let base = (letter as usize) * 16;
++        let auto = {
++            let key = key.clone();
++            chip(base, crate::drive_colors::auto_color(letter), picked.is_none())
++                .tooltip(crate::workspace::tooltip(t!("settings.drive_colors_auto").into_owned()))
++                .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut gpui::App| {
++                    let key = key.clone();
++                    set(cx, move |st| {
++                        st.drive_color_overrides.remove(&key);
++                    });
++                })
++        };
++        div()
++            .flex()
++            .items_center()
++            .gap(theme::s_8())
++            .child(div().w(theme::s_32()).child(format!("{letter}:")))
++            .child(auto)
++            .child(div().w(theme::s_8()))
++            .children(crate::drive_colors::PRESETS.iter().enumerate().map(|(ix, &rgb)| {
++                let key = key.clone();
++                chip(base + ix + 1, gpui::rgb(rgb).into(), picked == Some(rgb)).on_click(
++                    move |_: &ClickEvent, _: &mut Window, cx: &mut gpui::App| {
++                        let key = key.clone();
++                        set(cx, move |st| {
++                            st.drive_color_overrides.insert(key, rgb);
++                        });
++                    },
++                )
++            }))
++    });
++    div()
++        .pl(theme::s_16() + icon_col() + theme::s_16())
++        .pr(theme::s_16())
++        .pb(theme::s_12())
++        .flex()
++        .flex_col()
++        .gap(theme::s_8())
++        .text_size(theme::fs_13())
++        .children(rows)
++        .into_any_element()
++}
++
+ pub(super) fn layout_row(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
+     let panel = p.panel;
+     let edit = Button::new("settings-layout-edit", t!("layout.edit").into_owned())
+diff --git a/crates/app/src/workspace/settings_panel/context_menu.rs b/crates/app/src/workspace/settings_panel/context_menu.rs
+index e53c71c..c881886 100644
+--- a/crates/app/src/workspace/settings_panel/context_menu.rs
++++ b/crates/app/src/workspace/settings_panel/context_menu.rs
+@@ -26,6 +26,60 @@ pub(super) fn expand_more(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyEl
+     )
+ }
+ 
++/// "Only the Windows menu": the context menu without Arke's own rows.
++pub(super) fn native_only(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
++    card(
++        Icon::Menu,
++        t!("settings.menu_native_only"),
++        Some(t!("settings.menu_native_only_desc")),
++        switch("menu-native-only", p.s.menu_native_only, |st| {
++            st.menu_native_only = !st.menu_native_only;
++        }),
++    )
++}
++
++/// Every entry of Arke's own that can be turned off: all on, or all off.
++pub(super) fn all_entries(_: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
++    let set_all = |hide: bool| {
++        move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
++            SettingsStore::global(cx).update(cx, |store, cx| {
++                store.update(
++                    |st| {
++                        st.menu_hidden = if hide {
++                            super::super::menuprefs::switchable_keys()
++                                .filter(|k| *k != "more_options")
++                                .map(str::to_owned)
++                                .collect()
++                        } else {
++                            Vec::new()
++                        };
++                    },
++                    cx,
++                );
++            });
++        }
++    };
++    card(
++        Icon::Menu,
++        t!("settings.menu_all_entries"),
++        None,
++        div()
++            .flex()
++            .gap(theme::s_8())
++            .child(super::rows::text_button(
++                "menu-show-all",
++                t!("settings.menu_show_all"),
++                set_all(false),
++            ))
++            .child(super::rows::text_button(
++                "menu-hide-all",
++                t!("settings.menu_hide_all"),
++                set_all(true),
++            ))
++            .into_any_element(),
++    )
++}
++
+ /// The whole page: its groups, one under the other as a page's are.
+ pub(super) fn draw(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
+     let sections = super::super::menuprefs::menu_section(
+diff --git a/crates/app/src/workspace/settings_panel/general.rs b/crates/app/src/workspace/settings_panel/general.rs
+index b313a6f..22f7102 100644
+--- a/crates/app/src/workspace/settings_panel/general.rs
++++ b/crates/app/src/workspace/settings_panel/general.rs
+@@ -15,7 +15,7 @@ use crate::theme;
+ 
+ /// The languages, the system's first. Language names are written in their own language, so every
+ /// locale uses the same strings.
+-pub(super) fn language_options() -> [(Language, Cow<'static, str>); 11] {
++pub(super) fn language_options() -> [(Language, Cow<'static, str>); 12] {
+     [
+         (Language::System, t!("settings.language_system")),
+         (Language::ZhTw, t!("settings.language_zh")),
+@@ -28,6 +28,7 @@ pub(super) fn language_options() -> [(Language, Cow<'static, str>); 11] {
+         (Language::Ru, t!("settings.language_ru")),
+         (Language::Fr, t!("settings.language_fr")),
+         (Language::Ko, t!("settings.language_ko")),
++        (Language::Pl, t!("settings.language_pl")),
+     ]
+ }
+ 
+diff --git a/crates/app/src/workspace/settings_panel/registry.rs b/crates/app/src/workspace/settings_panel/registry.rs
+index 0c0b768..be45818 100644
+--- a/crates/app/src/workspace/settings_panel/registry.rs
++++ b/crates/app/src/workspace/settings_panel/registry.rs
+@@ -673,6 +673,40 @@ pub(super) static ROWS: &[Row] = &[
+         "arrange",
+         "customize",
+     ]),
++    Row::new(
++        (P::Appearance, G::Type, 45),
++        "bar-icons-only",
++        "settings.bar_icons_only",
++        arrangement::icons_only_row,
++    )
++    .sub()
++    .words(&["icons only", "toolbar", "paste", "new folder", "same ikony", "pasek"])
++    .holds(on_off!(bar_icons_only)),
++    Row::new(
++        (P::Appearance, G::Type, 46),
++        "photo-folders-as-icons",
++        "settings.photo_folders_as_icons",
++        arrangement::photo_folders_row,
++    )
++    .sub()
++    .words(&["thumbnails", "pictures", "photos", "miniatury", "zdjecia", "obrazy"])
++    .holds(on_off!(photo_folders_as_icons)),
++    Row::new(
++        (P::Appearance, G::Type, 47),
++        "drive-colors",
++        "settings.drive_colors",
++        arrangement::drive_colors_row,
++    )
++    .sub()
++    .words(&["drive colors", "tab colors", "kolory dyskow", "kolory kart"]),
++    Row::new(
++        (P::Appearance, G::Type, 48),
++        "drive-color-picks",
++        "settings.drive_colors",
++        arrangement::drive_color_picks,
++    )
++    .sub()
++    .words(&["drive colors", "kolory dyskow"]),
+     // Browsing.
+     Row::new(
+         (P::Browsing, G::Shown, 10),
+@@ -1147,6 +1181,22 @@ pub(super) static ROWS: &[Row] = &[
+     // Nothing to show in the menu while "More options" is hidden from it.
+     .when(|p| !p.s.menu_hidden.iter().any(|k| k == "more_options"))
+     .holds(on_off!(expand_more_options)),
++    Row::new(
++        (P::ContextMenu, G::Menu, 6),
++        "menu-native-only",
++        "settings.menu_native_only",
++        context_menu::native_only,
++    )
++    .words(&["windows menu", "native", "only windows", "menu windows", "natywne"])
++    .holds(on_off!(menu_native_only)),
++    Row::new(
++        (P::ContextMenu, G::Menu, 7),
++        "menu-all-entries",
++        "settings.menu_all_entries",
++        context_menu::all_entries,
++    )
++    .words(&["show all", "hide all", "pokaz wszystko", "ukryj wszystko"])
++    .holds(Holds::UserData),
+     Row::new(
+         (P::ContextMenu, G::Menu, 10),
+         "context-menu",
+diff --git a/crates/app/src/workspace/sidebar/layout.rs b/crates/app/src/workspace/sidebar/layout.rs
+index 6cfe643..086c7de 100644
+--- a/crates/app/src/workspace/sidebar/layout.rs
++++ b/crates/app/src/workspace/sidebar/layout.rs
+@@ -619,7 +619,7 @@ impl Sidebar {
+             let active = tabs.rows.get(tabs.active).map(|t| t.id);
+             self.tabs_glide.target(active.as_ref());
+             let rows: Vec<AnyElement> = (0..tabs.rows.len())
+-                .map(|ix| self.render_tab(ix, false, cx))
++                .map(|ix| self.render_tab(ix, false, false, cx))
+                 .collect();
+             let tab_count = rows.len();
+             self.reveal_tab(tabs.active);
+diff --git a/crates/app/src/workspace/sidebar/tabs.rs b/crates/app/src/workspace/sidebar/tabs.rs
+index 1560ed1..11c1a3e 100644
+--- a/crates/app/src/workspace/sidebar/tabs.rs
++++ b/crates/app/src/workspace/sidebar/tabs.rs
+@@ -189,6 +189,7 @@ impl Sidebar {
+         &self,
+         ix: usize,
+         strip_close: bool,
++        short: bool,
+         cx: &mut Context<Self>,
+     ) -> AnyElement {
+         let tabs = &self.props.tabs;
+@@ -197,6 +198,9 @@ impl Sidebar {
+         };
+         let active = ix == tabs.active;
+         let split = tab.is_split();
++        // The drive the tab's folder is on: its letter and color tell the tabs apart.
++        let drive = tab.drop_folder.as_deref().and_then(crate::drive_colors::mark);
++        let drive_hue = crate::drive_colors::tab_tint(tab.drop_folder.as_deref(), cx);
+         let group = SharedString::from(format!("tab-{ix}"));
+         let titles = tab.titles.clone();
+         let close_button = self.tab_close_button(ix);
+@@ -249,7 +253,23 @@ impl Sidebar {
+                 let glide = &self.tabs_glide;
+                 d.when(!glide.moving(), |d| d.child(here_layer()))
+                     .child(glide.mark(here_look()))
++                    // The chosen tab stands out from the tinted ones: its drive color stronger,
++                    // outlined all round, and a bold title.
++                    .child(
++                        div()
++                            .absolute()
++                            .inset_0()
++                            .rounded(theme::r_8())
++                            .border_1()
++                            .map(|d| match drive_hue {
++                                Some(c) => d.bg(c.opacity(0.30)).border_color(c.opacity(0.95)),
++                                None => d
++                                    .bg(theme::signal_wash())
++                                    .border_color(theme::signal()),
++                            }),
++                    )
+                     .text_color(theme::text())
++                    .font_weight(gpui::FontWeight::SEMIBOLD)
+             })
+             // Asked for again in the background (middle click): fades out from the accent color.
+             .when_some(tab.flash, |d, serial| {
+@@ -266,8 +286,14 @@ impl Sidebar {
+                 )
+             })
+             .when(!active, |d| {
++                // Inactive tabs keep a light surface, tinted by their drive, so each one's
++                // edges show.
+                 d.text_color(theme::text_muted())
+-                    .hover(|s| s.bg(theme::wash()).text_color(theme::text()))
++                    .bg(drive_hue.map_or_else(theme::wash, |c| c.opacity(0.10).into()))
++                    .hover(|s| {
++                        s.bg(drive_hue.map_or_else(theme::wash_strong, |c| c.opacity(0.18).into()))
++                            .text_color(theme::text())
++                    })
+             })
+             // Dragging another tab over this one reorders live (workspace/tabdrag.rs); dropping on the right half
+             // of the content area opens it side by side. Files dropped on a tab go into its current folder (#32).
+@@ -340,7 +366,15 @@ impl Sidebar {
+                     .flex_none()
+                     .text_color(theme::text_muted())
+                     .into_any_element(),
+-                None => kind_icon(FileKind::Folder, theme::icon()),
++                None => match drive_hue {
++                    Some(color) => crate::explorer::tinted_folder(theme::icon(), color),
++                    None => kind_icon(FileKind::Folder, theme::icon()),
++                },
++            };
++            // Narrow: the drive letter instead of a cut-off title.
++            let title: SharedString = match drive {
++                Some(letter) if short && tab.page.is_none() => letter.to_string().into(),
++                _ => title,
+             };
+             // A pinned tab being renamed: the title is the box it is typed in.
+             let title = match self.tab_rename_input(tab.id) {
+@@ -349,7 +383,9 @@ impl Sidebar {
+                     .debug_selector(move || format!("tab-title-{ix}"))
+                     .flex_1()
+                     .min_w_0()
+-                    .truncate()
++                    // Cut at the edge without "...": the dots would take the room of letters.
++                    .overflow_hidden()
++                    .whitespace_nowrap()
+                     .child(title)
+                     .into_any_element(),
+             };
+@@ -407,3 +443,4 @@ impl Sidebar {
+         }
+     }
+ }
++
+diff --git a/crates/platform/src/windows.rs b/crates/platform/src/windows.rs
+index f36c572..2042991 100644
+--- a/crates/platform/src/windows.rs
++++ b/crates/platform/src/windows.rs
+@@ -576,6 +576,8 @@ fn locale_for(system: &str) -> &'static str {
+         "fr"
+     } else if is_language(&lower, "ko") {
+         "ko"
++    } else if is_language(&lower, "pl") {
++        "pl"
+     } else {
+         "en"
+     }
