@@ -387,6 +387,14 @@ pub(crate) const MENU_PREFS: &[MenuPref] = &[
     },
 ];
 
+/// Keys of the entries that have a switch (can be turned off).
+pub(crate) fn switchable_keys() -> impl Iterator<Item = &'static str> {
+    MENU_PREFS
+        .iter()
+        .filter(|p| p.switch_id.is_some())
+        .map(|p| p.key)
+}
+
 fn pref(key: &str) -> Option<&'static MenuPref> {
     MENU_PREFS.iter().find(|p| p.key == key)
 }
@@ -1052,7 +1060,15 @@ fn preview_menu(s: &Settings) -> AnyElement {
         };
         rows = menu_order::arrange(rows, ranks, slot, || None);
     }
-    let shown = |k: &str| menu_order::CORE.contains(&k) || !hidden(s, k);
+    // "Only the Windows menu": the menu is "More options" alone.
+    if s.menu_native_only {
+        rows.retain(|r| r.as_ref().is_some_and(|r| r.key == Some("more_options")));
+    }
+    let shown = |k: &str| {
+        menu_order::CORE.contains(&k)
+            || !hidden(s, k)
+            || (s.menu_native_only && k == "more_options")
+    };
     let mut kept: Vec<Option<PreviewRow>> = Vec::new();
     for row in rows {
         if row
@@ -1089,7 +1105,7 @@ fn preview_menu(s: &Settings) -> AnyElement {
         .border_1()
         .border_color(theme::line())
         // As the menu opens down from the pointer, most of the time: the icon row on top (#671).
-        .child(preview_actions())
+        .when(!s.menu_native_only, |d| d.child(preview_actions()))
         .children(kept.into_iter().map(preview_item))
         .into_any_element()
 }

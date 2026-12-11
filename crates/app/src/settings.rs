@@ -772,6 +772,7 @@ pub(crate) enum Language {
     Ru,
     Fr,
     Ko,
+    Pl,
 }
 
 impl Language {
@@ -792,6 +793,7 @@ impl Language {
             Self::Ru => "ru".into(),
             Self::Fr => "fr".into(),
             Self::Ko => "ko".into(),
+            Self::Pl => "pl".into(),
         }
     }
 }
@@ -1111,6 +1113,9 @@ pub(crate) struct Settings {
     /// The Windows and other programs' items of the context menu are shown in the main menu,
     /// under a line, instead of inside "More options".
     pub(crate) expand_more_options: bool,
+    /// The context menu is the Windows menu alone, expanded: Arke's own rows (icon row, Open,
+    /// New, split pane...) are left out.
+    pub(crate) menu_native_only: bool,
     /// How many rows those items had when last read, by kind of target (`file`, `folder`,
     /// `background`): the main menu keeps that many empty rows for them while they are read, so
     /// it doesn't jump when they arrive.
@@ -1298,6 +1303,7 @@ impl Default for Settings {
             menu_pin_seen: std::collections::BTreeMap::new(),
             pin_hint_seen: false,
             expand_more_options: false,
+            menu_native_only: false,
             more_options_rows: std::collections::BTreeMap::new(),
             mft_list: std::collections::BTreeMap::new(),
             shortcuts: std::collections::BTreeMap::new(),

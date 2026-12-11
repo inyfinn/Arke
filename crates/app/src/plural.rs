@@ -7,7 +7,19 @@
 /// Locale key for `count`: `<key>_one` for exactly one, `<key>_other` otherwise (including zero,
 /// as in "0 items").
 pub(crate) fn plural_key(key: &str, count: usize) -> String {
-    let form = if count == 1 { "one" } else { "other" };
+    plural_key_in(key, count, &rust_i18n::locale())
+}
+
+/// [`plural_key`] for `locale`. Polish also has `<key>_few` for 2-4, 22-24, 32-34... (not
+/// 12-14): "2 pliki", but "5 plików", "12 plików".
+pub(crate) fn plural_key_in(key: &str, count: usize, locale: &str) -> String {
+    let form = if count == 1 {
+        "one"
+    } else if locale == "pl" && (2..=4).contains(&(count % 10)) && !(12..=14).contains(&(count % 100)) {
+        "few"
+    } else {
+        "other"
+    };
     format!("{key}_{form}")
 }
 
@@ -37,6 +49,18 @@ mod tests {
         assert_eq!(plural_key("extract.done", 0), "extract.done_other");
         assert_eq!(plural_key("extract.done", 2), "extract.done_other");
         assert_eq!(plural_key("extract.done", 21), "extract.done_other");
+    }
+
+    #[test]
+    fn polish_has_a_few_form() {
+        use super::plural_key_in;
+        assert_eq!(plural_key_in("x", 1, "pl"), "x_one");
+        assert_eq!(plural_key_in("x", 2, "pl"), "x_few");
+        assert_eq!(plural_key_in("x", 24, "pl"), "x_few");
+        assert_eq!(plural_key_in("x", 5, "pl"), "x_other");
+        assert_eq!(plural_key_in("x", 12, "pl"), "x_other");
+        assert_eq!(plural_key_in("x", 0, "pl"), "x_other");
+        assert_eq!(plural_key_in("x", 3, "en"), "x_other");
     }
 
     #[test]

@@ -278,10 +278,14 @@ impl Explorer {
             .map(|e| t!("menu.redo_op", op = t!(e.verb)).into_owned());
         let (hidden, order) = {
             let settings = &SettingsStore::global(cx).read(cx).settings;
-            (
-                settings.menu_hidden.clone(),
-                crate::menu_order::ranks(&settings.menu_order),
-            )
+            // "Only the Windows menu" shows "More options" expanded, even with it switched off.
+            let hidden = settings
+                .menu_hidden
+                .iter()
+                .filter(|k| !(settings.menu_native_only && *k == "more_options"))
+                .cloned()
+                .collect::<Vec<_>>();
+            (hidden, crate::menu_order::ranks(&settings.menu_order))
         };
         let apps = open_with_list(&SettingsStore::global(cx).read(cx).settings);
         let cloud = self.cloud_state(&targets);
@@ -342,6 +346,20 @@ impl Explorer {
         if row.is_some_and(|row| row.toggles_folded()) && self.pane.pair_toggles {
             add_rows(&mut entries, self.dual_toggle_items());
         }
+        // "Only the Windows menu": nothing of Arke's own, the Windows menu's items in its place.
+        let native = SettingsStore::global(cx).read(cx).settings.menu_native_only;
+        let entries = if native
+            && entries
+                .iter()
+                .any(|e| matches!(e, MenuEntry::Submenu { shell: true, .. }))
+        {
+            entries
+                .into_iter()
+                .filter(|e| matches!(e, MenuEntry::Submenu { shell: true, .. }))
+                .collect()
+        } else {
+            entries
+        };
         let mut menu = ContextMenu::new(position, entries, cx.focus_handle(), targets);
         // Shift held, as File Explorer: the Windows menu includes commands registered to show
         // only then (#272).
@@ -357,7 +375,7 @@ impl Explorer {
         // place until they are read.
         let expand = menu.shell_slot.is_some() && {
             let settings = &SettingsStore::global(cx).read(cx).settings;
-            settings.expand_more_options
+            settings.expand_more_options || settings.menu_native_only
         };
         if expand {
             let settings = &SettingsStore::global(cx).read(cx).settings;

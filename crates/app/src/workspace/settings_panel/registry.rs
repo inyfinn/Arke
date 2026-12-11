@@ -1148,6 +1148,22 @@ pub(super) static ROWS: &[Row] = &[
     .when(|p| !p.s.menu_hidden.iter().any(|k| k == "more_options"))
     .holds(on_off!(expand_more_options)),
     Row::new(
+        (P::ContextMenu, G::Menu, 6),
+        "menu-native-only",
+        "settings.menu_native_only",
+        context_menu::native_only,
+    )
+    .words(&["windows menu", "native", "only windows", "menu windows", "natywne"])
+    .holds(on_off!(menu_native_only)),
+    Row::new(
+        (P::ContextMenu, G::Menu, 7),
+        "menu-all-entries",
+        "settings.menu_all_entries",
+        context_menu::all_entries,
+    )
+    .words(&["show all", "hide all", "pokaz wszystko", "ukryj wszystko"])
+    .holds(Holds::UserData),
+    Row::new(
         (P::ContextMenu, G::Menu, 10),
         "context-menu",
         "settings.context_menu",

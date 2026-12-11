@@ -98,6 +98,7 @@ impl ContextMenu {
         };
         self.expanded = true;
         self.loading_rows = rows.max(1);
+        self.ahead_rows = ahead_rows(&self.ahead_key(), &mut self.ahead_paths);
         self.pin_tip = tip;
         self.pin_flash = tip;
         // The one row of the submenu stands for the whole block until the block is built.
@@ -117,6 +118,40 @@ impl ContextMenu {
         }
     }
 
+    /// What the rows drawn ahead are remembered by: the kind of target, and for one file its
+    /// extension (an image's menu has other items than a document's).
+    fn ahead_key(&self) -> String {
+        let kind = self.target_kind();
+        match self.targets.as_slice() {
+            [(path, false)] => format!(
+                "{kind}:{}",
+                path.extension()
+                    .map(|e| e.to_string_lossy().to_lowercase())
+                    .unwrap_or_default()
+            ),
+            _ => kind.to_owned(),
+        }
+    }
+
+    /// Remembers the items as they came in (expanded), to draw them at once next time.
+    fn remember_ahead(&self) {
+        let Some(slot) = self.shell_slot.filter(|_| self.expanded) else {
+            return;
+        };
+        let end = (slot + self.inline_len).min(self.entries.len());
+        let rows: Vec<MenuEntry> = self.entries[slot..end]
+            .iter()
+            .filter(|e| {
+                !matches!(e, MenuEntry::Item(i) if !i.enabled && matches!(i.command, MenuCommand::MoreOptions))
+            })
+            .cloned()
+            .collect();
+        let key = self.ahead_key();
+        AHEAD.with(|a| {
+            a.borrow_mut().insert(key, rows);
+        });
+    }
+
     /// While expanded: how many rows of the main menu the items take, separators aside.
     pub(super) fn inline_count(&self) -> usize {
         let Some(slot) = self.shell_slot else {
@@ -133,6 +168,9 @@ impl ContextMenu {
     /// What the block of the items in the main menu holds now: empty rows while they are read,
     /// then the rows of `source` without the ones pinned to the top.
     fn inline_rows(&self) -> Vec<MenuEntry> {
+        if self.shell_request.is_some() && !self.ahead_rows.is_empty() {
+            return self.ahead_rows.clone();
+        }
         if self.shell_request.is_some() {
             return (0..self.loading_rows)
                 .map(|ix| {
@@ -483,7 +521,11 @@ impl Explorer {
         if let Some((kind, count)) = learned {
             remember_rows(kind, count, cx);
         }
+        if menu.shell_session.is_some() {
+            menu.remember_ahead();
+        }
         self.run_pending_pin(cx);
+        self.run_pending_ahead(cx);
         let Some(menu) = self.context_menu.open.as_mut() else {
             return;
         };
@@ -504,6 +546,45 @@ impl Explorer {
         }
         self.fill_lazy_for_pins(cx);
         self.fill_left_filling(&filling);
+    }
+
+    /// A row drawn from last time clicked before the menu was in: runs the row of the same name
+    /// now, or opens its submenu; nothing when the menu no longer has it.
+    pub(super) fn run_pending_ahead(&mut self, cx: &mut Context<Self>) {
+        let Some(menu) = self.context_menu.open.as_mut() else {
+            return;
+        };
+        let Some(path) = menu.pending_ahead.take() else {
+            return;
+        };
+        let Some(slot) = menu.shell_slot else {
+            return;
+        };
+        let end = (slot + menu.inline_len).min(menu.entries.len());
+        let mut rows: &[MenuEntry] = &menu.entries[slot..end];
+        let mut command = None;
+        for (depth, label) in path.iter().enumerate() {
+            let last = depth + 1 == path.len();
+            let found = rows.iter().find(|e| match e {
+                MenuEntry::Item(i) => &i.label == label,
+                MenuEntry::Submenu { label: l, .. } => l == label,
+                _ => false,
+            });
+            match found {
+                Some(MenuEntry::Item(i)) if last && i.enabled => command = Some(i.command),
+                Some(MenuEntry::Submenu { children, .. }) if !last => rows = children,
+                _ => break,
+            }
+        }
+        let (Some(command), Some(owner)) = (command, menu.owner) else {
+            return;
+        };
+        let this = cx.entity();
+        cx.defer(move |cx| {
+            let _ = owner.update(cx, |_, window, cx| {
+                this.update(cx, |this, cx| this.run_menu_command(command, window, cx));
+            });
+        });
     }
 
     /// A pinned row clicked before its source answered: runs it now that it is in, or forgets it
@@ -639,6 +720,71 @@ pub(super) fn shell_rows_mut<'a>(
         Some(MenuEntry::Submenu { children, .. }) => Some(children),
         _ => None,
     }
+}
+
+thread_local! {
+    /// The expanded items as last read, by [`ContextMenu::ahead_key`]: drawn at once the next
+    /// time while the menu host reads them again (it takes the extensions most of a second).
+    static AHEAD: std::cell::RefCell<std::collections::HashMap<String, Vec<MenuEntry>>> =
+        std::cell::RefCell::default();
+}
+
+/// The rows remembered for `key`, each item made a `ShellAhead` row (its label path pushed to
+/// `paths`) and each submenu filled with its remembered rows.
+fn ahead_rows(key: &str, paths: &mut Vec<Vec<gpui::SharedString>>) -> Vec<MenuEntry> {
+    fn ghost(
+        rows: &[MenuEntry],
+        parent: &[gpui::SharedString],
+        paths: &mut Vec<Vec<gpui::SharedString>>,
+    ) -> Vec<MenuEntry> {
+        rows.iter()
+            .map(|row| match row {
+                MenuEntry::Item(item) => {
+                    let mut item = item.clone();
+                    let mut path = parent.to_vec();
+                    path.push(item.label.clone());
+                    item.command = MenuCommand::ShellAhead(paths.len());
+                    paths.push(path);
+                    MenuEntry::Item(item)
+                }
+                MenuEntry::Submenu {
+                    label,
+                    access,
+                    enabled,
+                    icon,
+                    glyph,
+                    children,
+                    shell,
+                    key,
+                    pin,
+                    ..
+                } => {
+                    let mut path = parent.to_vec();
+                    path.push(label.clone());
+                    MenuEntry::Submenu {
+                        label: label.clone(),
+                        access: access.clone(),
+                        enabled: *enabled,
+                        icon: icon.clone(),
+                        glyph: *glyph,
+                        children: ghost(children, &path, paths),
+                        shell: *shell,
+                        lazy: None,
+                        key: *key,
+                        pin: pin.clone(),
+                    }
+                }
+                other => other.clone(),
+            })
+            .collect()
+    }
+    paths.clear();
+    AHEAD.with(|a| {
+        a.borrow()
+            .get(key)
+            .map(|rows| ghost(rows, &[], paths))
+            .unwrap_or_default()
+    })
 }
 
 /// Remembers how many rows the expanded items had for this kind of target, if that changed.

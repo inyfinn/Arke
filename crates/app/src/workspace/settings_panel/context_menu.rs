@@ -26,6 +26,60 @@ pub(super) fn expand_more(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyEl
     )
 }
 
+/// "Only the Windows menu": the context menu without Arke's own rows.
+pub(super) fn native_only(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    card(
+        Icon::Menu,
+        t!("settings.menu_native_only"),
+        Some(t!("settings.menu_native_only_desc")),
+        switch("menu-native-only", p.s.menu_native_only, |st| {
+            st.menu_native_only = !st.menu_native_only;
+        }),
+    )
+}
+
+/// Every entry of Arke's own that can be turned off: all on, or all off.
+pub(super) fn all_entries(_: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    let set_all = |hide: bool| {
+        move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
+            SettingsStore::global(cx).update(cx, |store, cx| {
+                store.update(
+                    |st| {
+                        st.menu_hidden = if hide {
+                            super::super::menuprefs::switchable_keys()
+                                .filter(|k| *k != "more_options")
+                                .map(str::to_owned)
+                                .collect()
+                        } else {
+                            Vec::new()
+                        };
+                    },
+                    cx,
+                );
+            });
+        }
+    };
+    card(
+        Icon::Menu,
+        t!("settings.menu_all_entries"),
+        None,
+        div()
+            .flex()
+            .gap(theme::s_8())
+            .child(super::rows::text_button(
+                "menu-show-all",
+                t!("settings.menu_show_all"),
+                set_all(false),
+            ))
+            .child(super::rows::text_button(
+                "menu-hide-all",
+                t!("settings.menu_hide_all"),
+                set_all(true),
+            ))
+            .into_any_element(),
+    )
+}
+
 /// The whole page: its groups, one under the other as a page's are.
 pub(super) fn draw(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
     let sections = super::super::menuprefs::menu_section(

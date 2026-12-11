@@ -214,6 +214,9 @@ pub(crate) enum MenuCommand {
     /// A pinned Windows command known to show here, drawn before its source has answered
     /// (#278), by index in the menu's `coming` list. Clicked, it runs once the source is in.
     PinPending(usize),
+    /// A row of the Windows menu as it was last time, drawn while this one is read, by index
+    /// in the menu's `ahead_paths`. Clicked, the row of the same name runs once the menu is in.
+    ShellAhead(usize),
     /// Cloud files: toggle "Always keep on this device".
     KeepOnDevice,
     /// Windows "Open with" dialog.
@@ -762,6 +765,13 @@ pub(crate) struct ContextMenu {
     pub(super) coming: Vec<String>,
     /// A pinned row clicked before its source answered: run when it is in.
     pending: Option<String>,
+    /// While expanded and read: the items as they were last time for this kind of target,
+    /// drawn at once in place of empty rows (`windows_menu::ahead_rows`).
+    ahead_rows: Vec<MenuEntry>,
+    /// The label path of each `ShellAhead` row.
+    ahead_paths: Vec<Vec<SharedString>>,
+    /// A `ShellAhead` row clicked before the menu was in: the row of that path runs when it is.
+    pending_ahead: Option<Vec<SharedString>>,
     /// A file's "Open with" submenu (#821): the apps Windows offers for its type, by place
     /// (`OpenWithType`), once read; read when the submenu first opens.
     type_apps: Vec<crate::shell::TypeApp>,
@@ -871,6 +881,9 @@ impl ContextMenu {
             packaged: Vec::new(),
             coming: Vec::new(),
             pending: None,
+            ahead_rows: Vec::new(),
+            ahead_paths: Vec::new(),
+            pending_ahead: None,
             type_apps: Vec::new(),
             type_apps_asked: false,
             serial: NEXT_MENU.fetch_add(1, Ordering::Relaxed),

@@ -576,6 +576,8 @@ fn locale_for(system: &str) -> &'static str {
         "fr"
     } else if is_language(&lower, "ko") {
         "ko"
+    } else if is_language(&lower, "pl") {
+        "pl"
     } else {
         "en"
     }

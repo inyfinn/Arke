@@ -35,6 +35,14 @@ impl Explorer {
             }
             return;
         }
+        if let C::ShellAhead(ix) = command {
+            // Drawn from last time: the row of the same name runs once the menu is in
+            // (`run_pending_ahead`).
+            if let Some(menu) = self.context_menu.open.as_mut() {
+                menu.pending_ahead = menu.ahead_paths.get(ix).cloned();
+            }
+            return;
+        }
         let keep = match command {
             MenuCommand::Shell(_) => self
                 .context_menu
@@ -303,7 +311,7 @@ impl Explorer {
                 }
             }
             // Disabled rows like "Loading..."; never executed.
-            C::DropCancel | C::MoreOptions | C::PinPending(_) => {}
+            C::DropCancel | C::MoreOptions | C::PinPending(_) | C::ShellAhead(_) => {}
             C::Shell(id) => {
                 if let Some(session) = menu.shell_session {
                     self.invoke_shell_menu(session, id, others, menu.position, window);
