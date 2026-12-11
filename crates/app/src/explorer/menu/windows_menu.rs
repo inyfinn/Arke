@@ -839,6 +839,34 @@ fn ahead_rows(key: &str, paths: &mut Vec<Vec<gpui::SharedString>>) -> (Vec<MenuE
     })
 }
 
+/// A menu icon kept in the skeleton file: `WxH:` and its pixels (as drawn, BGRA) in hex.
+fn icon_to_text(icon: &crate::media::MenuIcon) -> Option<String> {
+    use std::fmt::Write;
+    let image = icon.original();
+    let size = image.size(0);
+    let bytes = image.as_bytes(0)?;
+    let mut out = format!("{}x{}:", size.width.0, size.height.0);
+    for b in bytes {
+        let _ = write!(out, "{b:02x}");
+    }
+    Some(out)
+}
+
+/// The icon [`icon_to_text`] wrote.
+fn icon_from_text(text: &str) -> Option<crate::media::MenuIcon> {
+    let (size, hex) = text.split_once(':')?;
+    let (w, h) = size.split_once('x')?;
+    let (w, h): (u32, u32) = (w.parse().ok()?, h.parse().ok()?);
+    let bytes = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok())
+        .collect::<Option<Vec<u8>>>()?;
+    let buffer = image::RgbaImage::from_raw(w, h, bytes)?;
+    Some(crate::media::MenuIcon::new(std::sync::Arc::new(
+        gpui::RenderImage::new(vec![image::Frame::new(buffer)]),
+    )))
+}
+
 /// The label of an item or a submenu row.
 fn row_label(row: &MenuEntry) -> Option<&str> {
     match row {
@@ -868,13 +896,17 @@ fn load_skeletons(rows: &mut std::collections::HashMap<String, Vec<MenuEntry>>) 
             .into_iter()
             .flatten()
             .filter_map(|row| {
+                if row.get("s").is_some() {
+                    return Some(MenuEntry::Separator);
+                }
                 let label: gpui::SharedString = row.get("l")?.as_str()?.to_owned().into();
+                let icon = row.get("i").and_then(|i| i.as_str()).and_then(icon_from_text);
                 Some(match row.get("c") {
                     Some(children) => MenuEntry::Submenu {
                         label,
                         access: None,
                         enabled: true,
-                        icon: None,
+                        icon,
                         glyph: None,
                         children: entries(children),
                         shell: true,
@@ -882,12 +914,10 @@ fn load_skeletons(rows: &mut std::collections::HashMap<String, Vec<MenuEntry>>) 
                         key: None,
                         pin: None,
                     },
-                    None => MenuEntry::Item(super::text_row(
-                        label,
-                        None,
-                        MenuCommand::MoreOptions,
-                        true,
-                    )),
+                    None => MenuEntry::Item(super::MenuItem {
+                        icon,
+                        ..super::text_row(label, None, MenuCommand::MoreOptions, true)
+                    }),
                 })
             })
             .collect()
@@ -907,11 +937,22 @@ fn save_skeletons(rows: &std::collections::HashMap<String, Vec<MenuEntry>>) {
     fn tree(rows: &[MenuEntry]) -> serde_json::Value {
         rows.iter()
             .filter_map(|row| match row {
-                MenuEntry::Item(item) => Some(serde_json::json!({ "l": item.label.as_ref() })),
+                MenuEntry::Item(item) => Some(serde_json::json!({
+                    "l": item.label.as_ref(),
+                    "i": item.icon.as_ref().and_then(icon_to_text),
+                })),
                 MenuEntry::Submenu {
-                    label, children, ..
-                } => Some(serde_json::json!({ "l": label.as_ref(), "c": tree(children) })),
-                _ => None,
+                    label,
+                    children,
+                    icon,
+                    ..
+                } => Some(serde_json::json!({
+                    "l": label.as_ref(),
+                    "i": icon.as_ref().and_then(icon_to_text),
+                    "c": tree(children),
+                })),
+                MenuEntry::Separator => Some(serde_json::json!({ "s": 1 })),
+                MenuEntry::Actions(_) => None,
             })
             .collect()
     }
