@@ -98,7 +98,7 @@ impl ContextMenu {
         };
         self.expanded = true;
         self.loading_rows = rows.max(1);
-        self.ahead_rows = ahead_rows(&self.ahead_key(), &mut self.ahead_paths);
+        (self.ahead_rows, self.ahead_exact) = ahead_rows(&self.ahead_key(), &mut self.ahead_paths);
         self.pin_tip = tip;
         self.pin_flash = tip;
         // The one row of the submenu stands for the whole block until the block is built.
@@ -147,8 +147,16 @@ impl ContextMenu {
             .cloned()
             .collect();
         let key = self.ahead_key();
+        let kind = self.target_kind().to_owned();
         AHEAD.with(|a| {
-            a.borrow_mut().insert(key, rows);
+            let mut a = a.borrow_mut();
+            load_skeletons(&mut a);
+            // Also as the kind's rows: a file type never opened yet gets these meanwhile.
+            if key != kind {
+                a.insert(kind, rows.clone());
+            }
+            a.insert(key, rows);
+            save_skeletons(&a);
         });
     }
 
@@ -199,6 +207,36 @@ impl ContextMenu {
         }
         if matches!(rows.last(), Some(MenuEntry::Separator)) {
             rows.pop();
+        }
+        // Rows from last time the menu came without (a program off, or still being read): greyed
+        // at the end, not dropped, so the menu keeps its shape.
+        if self.ahead_exact {
+            let have: Vec<String> = self
+                .source
+                .iter()
+                .filter_map(row_label)
+                .map(|l| pin_key(&[l]))
+                .collect();
+            let stale: Vec<MenuEntry> = self
+                .ahead_rows
+                .iter()
+                .filter_map(row_label)
+                .filter(|l| !have.contains(&pin_key(&[l])))
+                .map(|l| {
+                    MenuEntry::Item(super::text_row(
+                        l.to_owned().into(),
+                        None,
+                        MenuCommand::ShellAhead(usize::MAX),
+                        false,
+                    ))
+                })
+                .collect();
+            if !stale.is_empty() && !self.source.is_empty() {
+                if !rows.is_empty() {
+                    rows.push(MenuEntry::Separator);
+                }
+                rows.extend(stale);
+            }
         }
         if rows.is_empty() && !self.source.is_empty() {
             rows.push(placeholder(t!("menu.no_more_options")));
@@ -731,7 +769,9 @@ thread_local! {
 
 /// The rows remembered for `key`, each item made a `ShellAhead` row (its label path pushed to
 /// `paths`) and each submenu filled with its remembered rows.
-fn ahead_rows(key: &str, paths: &mut Vec<Vec<gpui::SharedString>>) -> Vec<MenuEntry> {
+/// With it: whether they are this key's own (`false` when borrowed from another kind, so that a
+/// target never seen yet still opens with rows, never with an empty box).
+fn ahead_rows(key: &str, paths: &mut Vec<Vec<gpui::SharedString>>) -> (Vec<MenuEntry>, bool) {
     fn ghost(
         rows: &[MenuEntry],
         parent: &[gpui::SharedString],
@@ -780,11 +820,108 @@ fn ahead_rows(key: &str, paths: &mut Vec<Vec<gpui::SharedString>>) -> Vec<MenuEn
     }
     paths.clear();
     AHEAD.with(|a| {
-        a.borrow()
-            .get(key)
-            .map(|rows| ghost(rows, &[], paths))
+        let mut a = a.borrow_mut();
+        load_skeletons(&mut a);
+        // A file type not seen yet: the rows of any file (the kind before `:`); no file yet at
+        // all: a folder's, and the other way round.
+        let kind = key.split(':').next().unwrap_or(key);
+        let other = match kind {
+            "file" => Some("folder"),
+            "folder" => Some("file"),
+            _ => None,
+        };
+        a.get(key)
+            .map(|rows| (rows, true))
+            .or_else(|| a.get(kind).map(|rows| (rows, false)))
+            .or_else(|| other.and_then(|o| a.get(o)).map(|rows| (rows, false)))
+            .map(|(rows, exact)| (ghost(rows, &[], paths), exact))
             .unwrap_or_default()
     })
+}
+
+/// The label of an item or a submenu row.
+fn row_label(row: &MenuEntry) -> Option<&str> {
+    match row {
+        MenuEntry::Item(item) => Some(item.label.as_ref()),
+        MenuEntry::Submenu { label, .. } => Some(label.as_ref()),
+        _ => None,
+    }
+}
+
+/// Where the rows drawn ahead are kept between runs: labels only, the icons come with the read.
+fn skeleton_file() -> Option<std::path::PathBuf> {
+    std::env::var_os("LOCALAPPDATA")
+        .map(|d| std::path::PathBuf::from(d).join("Arke").join("menu-ahead.json"))
+}
+
+thread_local! {
+    static SKELETONS_LOADED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Fills `rows` from the file once per run, so the first menu after a start has its rows too.
+fn load_skeletons(rows: &mut std::collections::HashMap<String, Vec<MenuEntry>>) {
+    if SKELETONS_LOADED.with(|l| l.replace(true)) {
+        return;
+    }
+    fn entries(v: &serde_json::Value) -> Vec<MenuEntry> {
+        v.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| {
+                let label: gpui::SharedString = row.get("l")?.as_str()?.to_owned().into();
+                Some(match row.get("c") {
+                    Some(children) => MenuEntry::Submenu {
+                        label,
+                        access: None,
+                        enabled: true,
+                        icon: None,
+                        glyph: None,
+                        children: entries(children),
+                        shell: true,
+                        lazy: None,
+                        key: None,
+                        pin: None,
+                    },
+                    None => MenuEntry::Item(super::text_row(
+                        label,
+                        None,
+                        MenuCommand::MoreOptions,
+                        true,
+                    )),
+                })
+            })
+            .collect()
+    }
+    let Some(text) = skeleton_file().and_then(|f| std::fs::read_to_string(f).ok()) else {
+        return;
+    };
+    let Ok(serde_json::Value::Object(map)) = serde_json::from_str(&text) else {
+        return;
+    };
+    for (key, v) in map {
+        rows.entry(key).or_insert_with(|| entries(&v));
+    }
+}
+
+fn save_skeletons(rows: &std::collections::HashMap<String, Vec<MenuEntry>>) {
+    fn tree(rows: &[MenuEntry]) -> serde_json::Value {
+        rows.iter()
+            .filter_map(|row| match row {
+                MenuEntry::Item(item) => Some(serde_json::json!({ "l": item.label.as_ref() })),
+                MenuEntry::Submenu {
+                    label, children, ..
+                } => Some(serde_json::json!({ "l": label.as_ref(), "c": tree(children) })),
+                _ => None,
+            })
+            .collect()
+    }
+    let map: serde_json::Map<String, serde_json::Value> =
+        rows.iter().map(|(k, v)| (k.clone(), tree(v))).collect();
+    if let Some(file) = skeleton_file()
+        && let Ok(text) = serde_json::to_string(&map)
+    {
+        let _ = std::fs::write(file, text);
+    }
 }
 
 /// Remembers how many rows the expanded items had for this kind of target, if that changed.

@@ -299,6 +299,7 @@ impl Explorer {
             window.focus(&self.list_focus, cx);
             cx.notify();
         }
+        self.warm_background_menu(cx);
     }
 
     /// Menu closed without a choice: release the background Windows menus too (fire and forget).

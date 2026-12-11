@@ -351,6 +351,18 @@ pub(crate) enum Material {
     Solid,
 }
 
+/// Where drive colors show (Polish patch).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum DriveColors {
+    Off,
+    /// The tabs on top.
+    #[default]
+    Tabs,
+    /// The tabs and the folder icons in the list.
+    TabsAndFolders,
+}
+
 /// Where a new window opens when no path is given.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1118,6 +1130,12 @@ pub(crate) struct Settings {
     pub(crate) menu_native_only: bool,
     /// The pane bar's folder buttons (Paste, New folder) as icons only, their names in tooltips.
     pub(crate) bar_icons_only: bool,
+    /// A folder opened with no view remembered that is mostly pictures shows thumbnails.
+    pub(crate) photo_folders_as_icons: bool,
+    /// Where drive colors show.
+    pub(crate) drive_colors: DriveColors,
+    /// Colors picked for drive letters (`"X"` -> RGB); the others have their own.
+    pub(crate) drive_color_overrides: std::collections::BTreeMap<String, u32>,
     /// Home page sections folded to their heading (`favorites`, `drives`, `network`, `recent`).
     pub(crate) home_collapsed: Vec<String>,
     /// How many rows those items had when last read, by kind of target (`file`, `folder`,
@@ -1309,6 +1327,9 @@ impl Default for Settings {
             expand_more_options: false,
             menu_native_only: false,
             bar_icons_only: false,
+            photo_folders_as_icons: true,
+            drive_colors: DriveColors::default(),
+            drive_color_overrides: std::collections::BTreeMap::new(),
             home_collapsed: Vec::new(),
             more_options_rows: std::collections::BTreeMap::new(),
             mft_list: std::collections::BTreeMap::new(),

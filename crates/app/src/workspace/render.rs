@@ -551,8 +551,15 @@ impl Workspace {
                     })
                     .child({
                         let strip_close = self.strip_close_shown(ix);
+                        // Too narrow for about six letters (last frame's width): the drive
+                        // letter stands for the title.
+                        let short = self
+                            .strip
+                            .scroll
+                            .bounds_for_item(ix)
+                            .is_some_and(|b| b.size.width < crate::theme::scaled_px(92.));
                         self.sidebar
-                            .update(cx, |s, cx| s.render_tab(ix, strip_close, cx))
+                            .update(cx, |s, cx| s.render_tab(ix, strip_close, short, cx))
                     })
                     .into_any_element()
             })

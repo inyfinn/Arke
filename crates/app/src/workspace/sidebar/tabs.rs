@@ -189,6 +189,7 @@ impl Sidebar {
         &self,
         ix: usize,
         strip_close: bool,
+        short: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let tabs = &self.props.tabs;
@@ -197,6 +198,9 @@ impl Sidebar {
         };
         let active = ix == tabs.active;
         let split = tab.is_split();
+        // The drive the tab's folder is on: its letter and color tell the tabs apart.
+        let drive = tab.drop_folder.as_deref().and_then(crate::drive_colors::mark);
+        let drive_hue = crate::drive_colors::tab_tint(tab.drop_folder.as_deref(), cx);
         let group = SharedString::from(format!("tab-{ix}"));
         let titles = tab.titles.clone();
         let close_button = self.tab_close_button(ix);
@@ -266,8 +270,14 @@ impl Sidebar {
                 )
             })
             .when(!active, |d| {
+                // Inactive tabs keep a light surface, tinted by their drive, so each one's
+                // edges show.
                 d.text_color(theme::text_muted())
-                    .hover(|s| s.bg(theme::wash()).text_color(theme::text()))
+                    .bg(drive_hue.map_or_else(theme::wash, |c| c.opacity(0.10).into()))
+                    .hover(|s| {
+                        s.bg(drive_hue.map_or_else(theme::wash_strong, |c| c.opacity(0.18).into()))
+                            .text_color(theme::text())
+                    })
             })
             // Dragging another tab over this one reorders live (workspace/tabdrag.rs); dropping on the right half
             // of the content area opens it side by side. Files dropped on a tab go into its current folder (#32).
@@ -340,7 +350,15 @@ impl Sidebar {
                     .flex_none()
                     .text_color(theme::text_muted())
                     .into_any_element(),
-                None => kind_icon(FileKind::Folder, theme::icon()),
+                None => match drive_hue {
+                    Some(color) => crate::explorer::tinted_folder(theme::icon(), color),
+                    None => kind_icon(FileKind::Folder, theme::icon()),
+                },
+            };
+            // Narrow: the drive letter instead of a cut-off title.
+            let title: SharedString = match drive {
+                Some(letter) if short && tab.page.is_none() => letter.to_string().into(),
+                _ => title,
             };
             // A pinned tab being renamed: the title is the box it is typed in.
             let title = match self.tab_rename_input(tab.id) {
@@ -349,7 +367,9 @@ impl Sidebar {
                     .debug_selector(move || format!("tab-title-{ix}"))
                     .flex_1()
                     .min_w_0()
-                    .truncate()
+                    // Cut at the edge without "...": the dots would take the room of letters.
+                    .overflow_hidden()
+                    .whitespace_nowrap()
                     .child(title)
                     .into_any_element(),
             };
@@ -407,3 +427,4 @@ impl Sidebar {
         }
     }
 }
+

@@ -169,11 +169,13 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) {
         let targets = self.menu_targets();
+        let folder = self.display_path().map(std::path::Path::to_path_buf);
         let (mut menu, early_events) = match self.context_menu.early.take() {
             Some(early)
                 if early.menu.targets == targets
                     && early.menu.extended == extended
-                    && early.made.elapsed() < EARLY_MENU_FOR =>
+                    && early.folder == folder
+                    && (early.warm || early.made.elapsed() < EARLY_MENU_FOR) =>
             {
                 (early.menu, early.events)
             }
@@ -197,6 +199,16 @@ impl Explorer {
     /// A right press on items: makes their menu now, reading the Windows menu while the button
     /// is down, to show on release (`open_context_menu`). Replaces one made before.
     pub(super) fn make_early_menu(&mut self, shift: bool, cx: &mut Context<Self>) {
+        // The same menu already read ahead (empty space of this folder): keep it.
+        let targets = self.menu_targets();
+        let folder = self.display_path().map(std::path::Path::to_path_buf);
+        if !shift
+            && self.context_menu.early.as_ref().is_some_and(|e| {
+                e.warm && e.folder == folder && e.menu.targets == targets && !e.menu.extended
+            })
+        {
+            return;
+        }
         if let Some(early) = self.context_menu.early.take() {
             self.drop_early_menu(early);
         }
@@ -209,6 +221,44 @@ impl Explorer {
                 menu,
                 events: Vec::new(),
                 made: std::time::Instant::now(),
+                folder: self.display_path().map(std::path::Path::to_path_buf),
+                warm: false,
+            });
+        }
+    }
+
+    /// The folder's empty-space menu read ahead, as soon as the folder is open and nothing is
+    /// selected: a right click on empty space then shows it whole at once, instead of waiting
+    /// most of a second for the other programs' items.
+    pub(in crate::explorer) fn warm_background_menu(&mut self, cx: &mut Context<Self>) {
+        if self.search.mode
+            || self.context_menu.open.is_some()
+            || !self.selection.is_empty()
+            || self.model.is_none()
+            || !self.services.shell.shell_menu_prefetch()
+        {
+            return;
+        }
+        let folder = self.display_path().map(std::path::Path::to_path_buf);
+        if self
+            .context_menu
+            .early
+            .as_ref()
+            .is_some_and(|e| e.warm && e.folder == folder)
+        {
+            return;
+        }
+        if let Some(early) = self.context_menu.early.take() {
+            self.drop_early_menu(early);
+        }
+        let menu = self.make_context_menu(Point::default(), false, cx);
+        if menu.shell_request.is_some() {
+            self.context_menu.early = Some(EarlyMenu {
+                menu,
+                events: Vec::new(),
+                made: std::time::Instant::now(),
+                folder,
+                warm: true,
             });
         }
     }
@@ -353,10 +403,21 @@ impl Explorer {
                 .iter()
                 .any(|e| matches!(e, MenuEntry::Submenu { shell: true, .. }))
         {
-            entries
-                .into_iter()
-                .filter(|e| matches!(e, MenuEntry::Submenu { shell: true, .. }))
-                .collect()
+            let mut kept: Vec<MenuEntry> = Vec::new();
+            // Empty space: View and Sort by stay on top, as in File Explorer's menu.
+            if targets.is_empty() {
+                kept.push(self.view_submenu());
+                if !self.search.mode {
+                    kept.push(self.sort_submenu());
+                }
+                kept.push(MenuEntry::Separator);
+            }
+            kept.extend(
+                entries
+                    .into_iter()
+                    .filter(|e| matches!(e, MenuEntry::Submenu { shell: true, .. })),
+            );
+            kept
         } else {
             entries
         };
@@ -530,6 +591,13 @@ impl Explorer {
                 None,
                 C::SortDirection(false),
                 !sort.ascending,
+            ),
+            MenuEntry::Separator,
+            checked_item(
+                lab("group_rows", t!("settings.group_rows")),
+                None,
+                C::ToggleGroupRows,
+                self.display.group_rows,
             ),
         ]);
         let label = t!("settings.sort_by");

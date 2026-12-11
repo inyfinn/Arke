@@ -131,6 +131,7 @@ mod update_route;
 mod update_sig;
 mod video_host;
 mod whats_new;
+mod drive_colors;
 mod window_place;
 mod workspace;
 

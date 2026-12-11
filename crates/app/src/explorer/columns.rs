@@ -373,6 +373,7 @@ impl Explorer {
         let dir = listing.model.path.clone();
         let here = self.current_path().map(Path::to_path_buf);
         let shares = super::view::cells::lists_shares(Some(&dir));
+        let tint = crate::drive_colors::folder_tint(Some(&dir), cx);
         // System icons for .exe/.lnk/.ico like the middle column, loaded after it so they don't
         // compete.
         let images: Vec<Option<Arc<gpui::RenderImage>>> = if self.media_ok(&dir, cx) {
@@ -451,6 +452,7 @@ impl Explorer {
                         theme::icon(),
                         theme::icon(),
                         self.measured.ui_scale,
+                        tint,
                     ))
                     .child(
                         div()

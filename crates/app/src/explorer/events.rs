@@ -214,6 +214,8 @@ impl Explorer {
                 self.hidden_count = hidden_count;
                 self.showing_cached = cached;
                 if complete {
+                    self.photo_folder_view(cx);
+                    self.warm_background_menu(cx);
                     self.refresh_landed(generation, cx);
                     self.last_timing = Some(timing);
                     if self.metrics.first_listing.is_none() {

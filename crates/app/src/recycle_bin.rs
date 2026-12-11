@@ -2078,6 +2078,7 @@ impl RecycleBin {
                         theme::icon(),
                         theme::icon(),
                         self.scale,
+                        None,
                     ))
                     .child(
                         div()

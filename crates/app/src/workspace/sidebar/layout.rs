@@ -619,7 +619,7 @@ impl Sidebar {
             let active = tabs.rows.get(tabs.active).map(|t| t.id);
             self.tabs_glide.target(active.as_ref());
             let rows: Vec<AnyElement> = (0..tabs.rows.len())
-                .map(|ix| self.render_tab(ix, false, cx))
+                .map(|ix| self.render_tab(ix, false, false, cx))
                 .collect();
             let tab_count = rows.len();
             self.reveal_tab(tabs.active);

@@ -246,8 +246,9 @@ pub(crate) fn entry_visual(
     image_size: Pixels,
     icon_size: Pixels,
     scale: f32,
+    tint: Option<gpui::Hsla>,
 ) -> AnyElement {
-    let visual = plain_visual(entry, image, image_size, icon_size, scale);
+    let visual = plain_visual(entry, image, image_size, icon_size, scale, tint);
     if entry.is_link() {
         // Symlinks and junctions get Explorer's shortcut arrow.
         return super::super::details::with_link_badge(visual, icon_size);
@@ -267,6 +268,7 @@ pub(crate) fn listed_visual(
     image_size: Pixels,
     icon_size: Pixels,
     scale: f32,
+    tint: Option<gpui::Hsla>,
 ) -> AnyElement {
     if share {
         return crate::assets::tinted(Icon::NetDrive, icon_size, theme::text_muted());
@@ -284,7 +286,7 @@ pub(crate) fn listed_visual(
         }
         return visual;
     }
-    entry_visual(entry, image, image_size, icon_size, scale)
+    entry_visual(entry, image, image_size, icon_size, scale, tint)
 }
 
 /// The current user's known folders (Desktop, Downloads, ...) in or under a folder being listed,
@@ -459,6 +461,7 @@ fn plain_visual(
     image_size: Pixels,
     icon_size: Pixels,
     scale: f32,
+    tint: Option<gpui::Hsla>,
 ) -> AnyElement {
     if let Some(image) = image {
         // System icons are squares asked for at the size they are drawn at (the icon size on a
@@ -476,7 +479,44 @@ fn plain_visual(
             .object_fit(ObjectFit::Contain)
             .into_any_element();
     }
-    kind_icon(file_kind(entry), icon_size)
+    match tint {
+        Some(color) if file_kind(entry) == FileKind::Folder => tinted_folder(icon_size, color),
+        _ => kind_icon(file_kind(entry), icon_size),
+    }
+}
+
+/// A folder icon in a drive's color (`crate::drive_colors`): the same layers, darker at the back.
+pub(crate) fn tinted_folder(size: Pixels, color: gpui::Hsla) -> AnyElement {
+    let layer = |icon: Icon, c: gpui::Hsla| {
+        svg()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size(size)
+            .path(icon.path())
+            .text_color(c)
+    };
+    let dark = gpui::Hsla {
+        l: color.l * 0.72,
+        ..color
+    };
+    let light = gpui::Hsla {
+        l: (color.l + 0.12).min(0.95),
+        ..color
+    };
+    let base = div().relative().size(size).flex_none();
+    if size <= small_icon() {
+        return base
+            .child(layer(Icon::FolderBack, dark))
+            .child(layer(Icon::FolderFront, color))
+            .into_any_element();
+    }
+    let (_, paper, _) = theme::folder_depth_colors();
+    base.child(layer(Icon::FolderLgBack, dark))
+        .child(layer(Icon::FolderLgPaper, paper.into()))
+        .child(layer(Icon::FolderLgFront, color))
+        .child(layer(Icon::FolderLgLip, light))
+        .into_any_element()
 }
 
 /// A folder holding pictures in the icons view (#324): the large folder icon with its pictures,

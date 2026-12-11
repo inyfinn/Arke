@@ -480,6 +480,7 @@ impl Explorer {
         let in_cloud = self.current_path().is_some_and(|p| self.in_cloud(p));
         let sync = self.cloud.snapshot();
         let shares = lists_shares(self.current_path());
+        let tint = crate::drive_colors::folder_tint(self.current_path(), cx);
         // Skip the cursor ring when the only selected item is the cursor, to avoid doubling the
         // selection background.
         let single = self.selection.len() <= 1;
@@ -543,6 +544,7 @@ impl Explorer {
                                     theme::icon(),
                                     theme::icon(),
                                     self.measured.ui_scale,
+                                    tint,
                                 ),
                                 cx,
                             ))
@@ -788,6 +790,7 @@ impl Explorer {
         let known_folders = self.known_folders(self.current_path(), &entries, start..end, cx);
         let cursor = self.cursor;
         let shares = lists_shares(self.current_path());
+        let tint = crate::drive_colors::folder_tint(self.current_path(), cx);
         let single = self.selection.len() <= 1;
         let renaming = self
             .renaming
@@ -873,6 +876,7 @@ impl Explorer {
                                             tile.image,
                                             tile.icon,
                                             self.measured.ui_scale,
+                                            tint,
                                         ),
                                     })
                                     .children(play),
@@ -1278,6 +1282,7 @@ impl Explorer {
                         theme::icon(),
                         theme::icon(),
                         self.measured.ui_scale,
+                        None,
                     ))
                     .child(
                         div()

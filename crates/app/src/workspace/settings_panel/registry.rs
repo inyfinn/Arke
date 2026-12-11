@@ -682,6 +682,31 @@ pub(super) static ROWS: &[Row] = &[
     .sub()
     .words(&["icons only", "toolbar", "paste", "new folder", "same ikony", "pasek"])
     .holds(on_off!(bar_icons_only)),
+    Row::new(
+        (P::Appearance, G::Type, 46),
+        "photo-folders-as-icons",
+        "settings.photo_folders_as_icons",
+        arrangement::photo_folders_row,
+    )
+    .sub()
+    .words(&["thumbnails", "pictures", "photos", "miniatury", "zdjecia", "obrazy"])
+    .holds(on_off!(photo_folders_as_icons)),
+    Row::new(
+        (P::Appearance, G::Type, 47),
+        "drive-colors",
+        "settings.drive_colors",
+        arrangement::drive_colors_row,
+    )
+    .sub()
+    .words(&["drive colors", "tab colors", "kolory dyskow", "kolory kart"]),
+    Row::new(
+        (P::Appearance, G::Type, 48),
+        "drive-color-picks",
+        "settings.drive_colors",
+        arrangement::drive_color_picks,
+    )
+    .sub()
+    .words(&["drive colors", "kolory dyskow"]),
     // Browsing.
     Row::new(
         (P::Browsing, G::Shown, 10),

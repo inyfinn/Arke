@@ -77,6 +77,9 @@ pub(super) struct State {
     /// Last seen default sort, view and icon size. Tabs still on the old defaults follow when
     /// settings change.
     defaults: Defaults,
+    /// A folder just opened with no view remembered: its first full listing may switch it to
+    /// thumbnails when it is mostly pictures (`photo_folder_view`).
+    photo_check: bool,
 }
 
 /// The Settings defaults of a folder's view: sort, view, and the size icons come in.
@@ -91,6 +94,7 @@ impl State {
             resets: store.resets(),
             loaded: store.loaded(),
             defaults,
+            photo_check: false,
         }
     }
 
@@ -164,6 +168,7 @@ impl Explorer {
             None => self.unremembered_view(target),
         };
         self.folder_view.applied = remembered.is_some();
+        self.folder_view.photo_check = remembered.is_none();
         self.folder_view.downloads = remembered.is_none() && self.is_downloads(target);
         // Only the field: the listing about to be requested comes sorted this way, and the folder
         // being left shouldn't be re-sorted for the moment it stays on screen.
@@ -351,6 +356,41 @@ impl Explorer {
         self.folder_view.downloads = true;
         let sort = self.unremembered_view(&path).0;
         self.apply_sort(sort, cx);
+    }
+
+    /// The first full listing of a folder with no view remembered: mostly pictures (at least 3
+    /// files, 60% of them images or videos) shows thumbnails, as File Explorer does for picture
+    /// folders. Not recorded: a view picked by hand still wins and is remembered.
+    pub(super) fn photo_folder_view(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.folder_view.photo_check)
+            || self.search.mode
+            || self.view_mode != self.folder_view.defaults.1
+            || self.view_mode == ViewMode::Icons
+            || !crate::settings::SettingsStore::global(cx)
+                .read(cx)
+                .settings
+                .photo_folders_as_icons
+        {
+            return;
+        }
+        let Some(model) = self.model.as_ref() else {
+            return;
+        };
+        let (mut files, mut pictures) = (0usize, 0usize);
+        for entry in model.entries.iter() {
+            match arke_core::filetype::file_kind(entry) {
+                arke_core::filetype::FileKind::Folder => {}
+                arke_core::filetype::FileKind::Image | arke_core::filetype::FileKind::Video => {
+                    files += 1;
+                    pictures += 1;
+                }
+                _ => files += 1,
+            }
+        }
+        if files >= 3 && pictures * 10 >= files * 6 {
+            self.set_view_mode(ViewMode::Icons, cx);
+            cx.notify();
+        }
     }
 
     /// Switch the folder shown to `sort`, `view` and `icons` without recording anything.

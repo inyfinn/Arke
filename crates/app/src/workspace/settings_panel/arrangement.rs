@@ -29,6 +29,94 @@ pub(super) fn icons_only_row(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> An
     )
 }
 
+/// Folders that are mostly pictures open as thumbnails.
+pub(super) fn photo_folders_row(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    sub_row(
+        t!("settings.photo_folders_as_icons"),
+        switch("photo-folders-as-icons", p.s.photo_folders_as_icons, |st| {
+            st.photo_folders_as_icons = !st.photo_folders_as_icons;
+        }),
+    )
+}
+
+/// Where drive colors show: off, the tabs, or the tabs and the folders in the list.
+pub(super) fn drive_colors_row(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    use crate::settings::DriveColors;
+    sub_row(
+        t!("settings.drive_colors"),
+        super::rows::choice(
+            "drive-colors",
+            &[
+                (DriveColors::Off, t!("settings.drive_colors_off")),
+                (DriveColors::Tabs, t!("settings.drive_colors_tabs")),
+                (DriveColors::TabsAndFolders, t!("settings.drive_colors_all")),
+            ],
+            p.s.drive_colors,
+            |st, v| st.drive_colors = v,
+            p.ui,
+        ),
+    )
+}
+
+/// One line per drive present: its letter, the colors to pick from and its own ("Auto").
+pub(super) fn drive_color_picks(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    let chip = |id: usize, fill: gpui::Hsla, on: bool| {
+        div()
+            .id(("drive-color", id))
+            .size(theme::s_20())
+            .flex_none()
+            .rounded(theme::r_4())
+            .bg(fill)
+            .border_2()
+            .border_color(if on { theme::text() } else { theme::clear() })
+            .cursor_pointer()
+    };
+    let rows = crate::drive_colors::letters().into_iter().map(|letter| {
+        let key = letter.to_string();
+        let picked = p.s.drive_color_overrides.get(&key).copied();
+        let base = (letter as usize) * 16;
+        let auto = {
+            let key = key.clone();
+            chip(base, crate::drive_colors::auto_color(letter), picked.is_none())
+                .tooltip(crate::workspace::tooltip(t!("settings.drive_colors_auto").into_owned()))
+                .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut gpui::App| {
+                    let key = key.clone();
+                    set(cx, move |st| {
+                        st.drive_color_overrides.remove(&key);
+                    });
+                })
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap(theme::s_8())
+            .child(div().w(theme::s_32()).child(format!("{letter}:")))
+            .child(auto)
+            .child(div().w(theme::s_8()))
+            .children(crate::drive_colors::PRESETS.iter().enumerate().map(|(ix, &rgb)| {
+                let key = key.clone();
+                chip(base + ix + 1, gpui::rgb(rgb).into(), picked == Some(rgb)).on_click(
+                    move |_: &ClickEvent, _: &mut Window, cx: &mut gpui::App| {
+                        let key = key.clone();
+                        set(cx, move |st| {
+                            st.drive_color_overrides.insert(key, rgb);
+                        });
+                    },
+                )
+            }))
+    });
+    div()
+        .pl(theme::s_16() + icon_col() + theme::s_16())
+        .pr(theme::s_16())
+        .pb(theme::s_12())
+        .flex()
+        .flex_col()
+        .gap(theme::s_8())
+        .text_size(theme::fs_13())
+        .children(rows)
+        .into_any_element()
+}
+
 pub(super) fn layout_row(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
     let panel = p.panel;
     let edit = Button::new("settings-layout-edit", t!("layout.edit").into_owned())

@@ -189,6 +189,8 @@ pub(crate) enum MenuCommand {
     SortBy(arke_core::SortColumn),
     /// Background menu "Sort by": ascending (`true`) or descending.
     SortDirection(bool),
+    /// Background menu "Sort by": group the rows by the sort column, on or off.
+    ToggleGroupRows,
     RevealInExplorer,
     MoreOptions,
     /// Pin or unpin (the current folder if nothing is selected). Goes to the tiles if one is free,
@@ -768,6 +770,9 @@ pub(crate) struct ContextMenu {
     /// While expanded and read: the items as they were last time for this kind of target,
     /// drawn at once in place of empty rows (`windows_menu::ahead_rows`).
     ahead_rows: Vec<MenuEntry>,
+    /// `ahead_rows` were read for this very key (not borrowed from another kind of target): its
+    /// rows the menu no longer has stay, greyed, instead of disappearing.
+    ahead_exact: bool,
     /// The label path of each `ShellAhead` row.
     ahead_paths: Vec<Vec<SharedString>>,
     /// A `ShellAhead` row clicked before the menu was in: the row of that path runs when it is.
@@ -814,6 +819,11 @@ pub(crate) struct EarlyMenu {
     menu: ContextMenu,
     events: Vec<ShellMenuEvent>,
     made: std::time::Instant,
+    /// The folder shown when it was made: an empty-space menu is only for that folder.
+    folder: Option<std::path::PathBuf>,
+    /// Read ahead for the empty space of the folder just opened (`warm_background_menu`):
+    /// waits for a right click as long as the folder stays.
+    warm: bool,
 }
 
 impl EarlyMenu {
@@ -882,6 +892,7 @@ impl ContextMenu {
             coming: Vec::new(),
             pending: None,
             ahead_rows: Vec::new(),
+            ahead_exact: false,
             ahead_paths: Vec::new(),
             pending_ahead: None,
             type_apps: Vec::new(),
