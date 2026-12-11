@@ -7,7 +7,7 @@
 use gpui::{AnyElement, ClickEvent, Context, SharedString, Window, div, prelude::*};
 use rust_i18n::t;
 
-use super::rows::{icon_col, set, sub_row, sub_row_with};
+use super::rows::{icon_col, set, sub_row, sub_row_with, switch};
 use super::{Page, SettingsEvent, SettingsPanel};
 use crate::a11y::A11yExt as _;
 use crate::components::Button;
@@ -19,6 +19,16 @@ const AREAS: [Area; 3] = [Area::Nav, Area::PaneBar, Area::Sidebar];
 
 /// The row: its title with the two buttons, then the "Undo" line while a reset can be undone, then
 /// the hidden items.
+/// Paste and New folder in the pane bar as icons only, their names in tooltips.
+pub(super) fn icons_only_row(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    sub_row(
+        t!("settings.bar_icons_only"),
+        switch("bar-icons-only", p.s.bar_icons_only, |st| {
+            st.bar_icons_only = !st.bar_icons_only;
+        }),
+    )
+}
+
 pub(super) fn layout_row(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
     let panel = p.panel;
     let edit = Button::new("settings-layout-edit", t!("layout.edit").into_owned())

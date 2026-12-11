@@ -110,7 +110,7 @@ settings! {
         preview_width preview_split preview_info_hidden look_width look_height column_view_widths
         show_type show_size show_extension show_attributes show_link_target show_dimensions
         column_order decimal_sizes tray_icon menu_hidden menu_order menu_pinned menu_pin_owners
-        menu_pin_types menu_pin_seen pin_hint_seen expand_more_options menu_native_only more_options_rows mft_list
+        menu_pin_types menu_pin_seen pin_hint_seen expand_more_options menu_native_only bar_icons_only more_options_rows mft_list
         shortcuts recent_commands update_auto update_checked update_dismissed update_route
         redirection_guard_by_policy taskbar_pins_id whats_new_auto whats_new_seen
         whats_new_previewed open_with_extra autostart start_menu start_menu_offered
@@ -122,5 +122,5 @@ settings! {
     sections:
         collapsed_sections hidden_sections;
     keys:
-        sidebar_order pane_bar_order pane_bar_hidden nav_hidden nav_sidebar_top nav_pane_bar;
+        sidebar_order home_collapsed pane_bar_order pane_bar_hidden nav_hidden nav_sidebar_top nav_pane_bar;
 }

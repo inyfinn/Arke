@@ -673,6 +673,15 @@ pub(super) static ROWS: &[Row] = &[
         "arrange",
         "customize",
     ]),
+    Row::new(
+        (P::Appearance, G::Type, 45),
+        "bar-icons-only",
+        "settings.bar_icons_only",
+        arrangement::icons_only_row,
+    )
+    .sub()
+    .words(&["icons only", "toolbar", "paste", "new folder", "same ikony", "pasek"])
+    .holds(on_off!(bar_icons_only)),
     // Browsing.
     Row::new(
         (P::Browsing, G::Shown, 10),

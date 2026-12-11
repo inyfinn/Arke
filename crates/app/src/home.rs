@@ -252,7 +252,8 @@ fn quick_h() -> gpui::Pixels {
 }
 /// Drive and network card size.
 fn place_w() -> gpui::Pixels {
-    crate::theme::scaled_px(260.)
+    // Two favorite cards and the gap between them: both rows keep one grid.
+    crate::theme::scaled_px(132. * 2. + 12.)
 }
 fn place_h() -> gpui::Pixels {
     crate::theme::scaled_px(72.)
@@ -855,19 +856,58 @@ impl HomePage {
     }
 
     /// Section heading, the same for every section: a heading screen readers can jump to, as
-    /// Settings' are.
-    fn section(title: impl Into<SharedString>) -> impl IntoElement {
+    /// Settings' are. A click folds the section to its heading or opens it again; the folded
+    /// ones are kept in the settings (`home_collapsed`).
+    fn section(
+        key: &'static str,
+        title: impl Into<SharedString>,
+        folded: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let title = title.into();
+        let hint = if folded {
+            t!("home.unfold")
+        } else {
+            t!("home.fold")
+        };
         div()
-            .id(SharedString::from(format!("home-section {title}")))
+            .id(SharedString::from(format!("home-section {key}")))
             .a11y(gpui::Role::Heading, title.clone())
             .aria_level(2)
             .pt(theme::s_24())
             .pb(theme::s_8())
             .px(theme::s_4())
+            .flex()
+            .items_center()
+            .gap(theme::s_4())
+            .cursor_pointer()
             .text_size(theme::fs_15())
             .font_weight(theme::FW_STRONG)
+            .child(
+                svg()
+                    .path(Icon::ChevronRight.path())
+                    .size(theme::icon_sm())
+                    .text_color(theme::text_subtle())
+                    .with_transformation(gpui::Transformation::rotate(gpui::percentage(
+                        if folded { 0. } else { 0.25 },
+                    ))),
+            )
             .child(title)
+            .tooltip(crate::workspace::tooltip(hint.into_owned()))
+            .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                SettingsStore::global(cx).update(cx, |store, cx| {
+                    store.update(
+                        |st| {
+                            if let Some(ix) = st.home_collapsed.iter().position(|k| k == key) {
+                                st.home_collapsed.remove(ix);
+                            } else {
+                                st.home_collapsed.push(key.to_owned());
+                            }
+                        },
+                        cx,
+                    );
+                });
+            }))
     }
 
     fn time_label(&self, used: SystemTime) -> String {
@@ -1889,6 +1929,27 @@ impl Render for HomePage {
             |items: Vec<AnyElement>| div().flex().flex_wrap().gap(theme::s_12()).children(items);
         let has_quick = !quick.is_empty();
         let has_net = !net.is_empty();
+        let folded = SettingsStore::global(cx)
+            .read(cx)
+            .settings
+            .home_collapsed
+            .clone();
+        let is_folded = |key: &str| folded.iter().any(|k| k == key);
+        let (fold_favorites, fold_drives, fold_network, fold_recent) = (
+            is_folded("favorites"),
+            is_folded("drives"),
+            is_folded("network"),
+            is_folded("recent"),
+        );
+        // Cards of a folded section are not drawn: the arrow keys skip them too.
+        self.spots.borrow_mut().retain(|s| {
+            !match s.section {
+                Section::Favorites => fold_favorites,
+                Section::Drives => fold_drives,
+                Section::Network => fold_network,
+                Section::Recent => fold_recent,
+            }
+        });
         let page = div()
             .id("home-scroll")
             .key_context(CONTEXT)
@@ -1944,17 +2005,28 @@ impl Render for HomePage {
                             .flex_col()
                             // No heading: the path bar above the page already says "Home" (#479).
                             .when(has_quick, |d| {
-                                d.child(Self::section(t!("sidebar.favorites")))
-                                    .child(cards(quick))
+                                d.child(Self::section(
+                                    "favorites",
+                                    t!("sidebar.favorites"),
+                                    fold_favorites,
+                                    cx,
+                                ))
+                                .when(!fold_favorites, |d| d.child(cards(quick)))
                             })
-                            .child(Self::section(t!("home.drives")))
-                            .child(cards(drives))
+                            .child(Self::section("drives", t!("home.drives"), fold_drives, cx))
+                            .when(!fold_drives, |d| d.child(cards(drives)))
                             .when(has_net, |d| {
-                                d.child(Self::section(t!("home.network"))).child(cards(net))
+                                d.child(Self::section(
+                                    "network",
+                                    t!("home.network"),
+                                    fold_network,
+                                    cx,
+                                ))
+                                .when(!fold_network, |d| d.child(cards(net)))
                             })
                             .when(self.show_recent, |d| {
-                                d.child(Self::section(t!("home.recent")))
-                                    .child(self.render_recent(cx))
+                                d.child(Self::section("recent", t!("home.recent"), fold_recent, cx))
+                                    .when(!fold_recent, |d| d.child(self.render_recent(cx)))
                             }),
                     ),
             );

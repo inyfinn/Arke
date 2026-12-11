@@ -1116,6 +1116,10 @@ pub(crate) struct Settings {
     /// The context menu is the Windows menu alone, expanded: Arke's own rows (icon row, Open,
     /// New, split pane...) are left out.
     pub(crate) menu_native_only: bool,
+    /// The pane bar's folder buttons (Paste, New folder) as icons only, their names in tooltips.
+    pub(crate) bar_icons_only: bool,
+    /// Home page sections folded to their heading (`favorites`, `drives`, `network`, `recent`).
+    pub(crate) home_collapsed: Vec<String>,
     /// How many rows those items had when last read, by kind of target (`file`, `folder`,
     /// `background`): the main menu keeps that many empty rows for them while they are read, so
     /// it doesn't jump when they arrive.
@@ -1304,6 +1308,8 @@ impl Default for Settings {
             pin_hint_seen: false,
             expand_more_options: false,
             menu_native_only: false,
+            bar_icons_only: false,
+            home_collapsed: Vec::new(),
             more_options_rows: std::collections::BTreeMap::new(),
             mft_list: std::collections::BTreeMap::new(),
             shortcuts: std::collections::BTreeMap::new(),

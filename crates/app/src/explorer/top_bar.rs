@@ -641,7 +641,13 @@ impl Explorer {
         .into_any_element();
         let info = match fold.selection {
             Some(layout) if selecting => self.render_selection_actions(layout, cx),
-            _ => self.render_folder_actions(self.compact_bar(), cx),
+            _ => {
+                let icons_only = crate::settings::SettingsStore::global(cx)
+                    .read(cx)
+                    .settings
+                    .bar_icons_only;
+                self.render_folder_actions(icons_only || self.compact_bar(), cx)
+            }
         };
         let view = self
             .render_view_controls(&fold, window, cx)
