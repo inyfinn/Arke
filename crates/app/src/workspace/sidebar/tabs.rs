@@ -253,7 +253,23 @@ impl Sidebar {
                 let glide = &self.tabs_glide;
                 d.when(!glide.moving(), |d| d.child(here_layer()))
                     .child(glide.mark(here_look()))
+                    // The chosen tab stands out from the tinted ones: its drive color stronger,
+                    // outlined all round, and a bold title.
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .rounded(theme::r_8())
+                            .border_1()
+                            .map(|d| match drive_hue {
+                                Some(c) => d.bg(c.opacity(0.30)).border_color(c.opacity(0.95)),
+                                None => d
+                                    .bg(theme::signal_wash())
+                                    .border_color(theme::signal()),
+                            }),
+                    )
                     .text_color(theme::text())
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
             })
             // Asked for again in the background (middle click): fades out from the accent color.
             .when_some(tab.flash, |d, serial| {
