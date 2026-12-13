@@ -74,6 +74,13 @@ use windows::core::PCWSTR;
 
 use crate::types::WindowRef;
 
+/// The drive letters present now.
+#[must_use]
+pub fn drive_letters() -> Vec<char> {
+    // SAFETY: no arguments; returns a bit mask.
+    devnotify::letters(unsafe { GetLogicalDrives() }).collect()
+}
+
 /// `GetDriveTypeW`: a fixed disk.
 const DRIVE_FIXED: u32 = 3;
 

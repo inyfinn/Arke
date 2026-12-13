@@ -29,7 +29,13 @@ pub(crate) fn mark(path: &Path) -> Option<char> {
 /// The letter's own color: hues spread by the golden angle, so neighbouring letters differ.
 pub(crate) fn auto_color(letter: char) -> Hsla {
     let n = f32::from(u8::try_from(letter).unwrap_or(b'A').saturating_sub(b'A'));
-    gpui::hsla((n * 0.381_966).fract(), 0.65, 0.62, 1.)
+    // Not a theme color: the hue is the letter's own, the same in every theme.
+    Hsla {
+        h: (n * 0.381_966).fract(),
+        s: 0.65,
+        l: 0.62,
+        a: 1.,
+    }
 }
 
 /// The color picked for the letter, or its own.
@@ -59,19 +65,7 @@ pub(crate) fn folder_tint(path: Option<&Path>, cx: &mut App) -> Option<Hsla> {
 
 /// The drive letters present now.
 pub(crate) fn letters() -> Vec<char> {
-    #[cfg(windows)]
-    {
-        // SAFETY: no arguments; returns a bit mask.
-        let mask = unsafe { windows::Win32::Storage::FileSystem::GetLogicalDrives() };
-        (0..26u8)
-            .filter(|i| mask & (1 << i) != 0)
-            .map(|i| char::from(b'A' + i))
-            .collect()
-    }
-    #[cfg(not(windows))]
-    {
-        Vec::new()
-    }
+    arke_platform::drive_letters()
 }
 
 #[cfg(test)]

@@ -708,6 +708,14 @@ const SHARED_STATE: &[(&str, &str)] = &[
     ("explorer/dnd/hold.rs NEXT", "id counter; never drawn"),
     ("explorer/menu/archive.rs NEXT", "id counter; never drawn"),
     (
+        "explorer/menu/windows_menu.rs AHEAD",
+        "the Windows items as last read, copied into a menu when it opens; no view follows it",
+    ),
+    (
+        "explorer/menu/windows_menu.rs SKELETONS_LOADED",
+        "whether the remembered menus were read from disk; never drawn",
+    ),
+    (
         "explorer/menu/windows_menu.rs EVERY_FILE",
         "which packaged commands the classic menu brings, learned from each; never drawn",
     ),

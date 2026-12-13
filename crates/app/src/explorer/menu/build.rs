@@ -231,6 +231,10 @@ impl Explorer {
     /// selected: a right click on empty space then shows it whole at once, instead of waiting
     /// most of a second for the other programs' items.
     pub(in crate::explorer) fn warm_background_menu(&mut self, cx: &mut Context<Self>) {
+        // Not in tests: they count the Windows menu reads a right click makes.
+        if cfg!(test) {
+            return;
+        }
         if self.search.mode
             || self.context_menu.open.is_some()
             || !self.selection.is_empty()

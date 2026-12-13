@@ -878,6 +878,10 @@ fn row_label(row: &MenuEntry) -> Option<&str> {
 
 /// Where the rows drawn ahead are kept between runs: labels only, the icons come with the read.
 fn skeleton_file() -> Option<std::path::PathBuf> {
+    // Tests must not read (or write) the menus remembered by the Arke installed on this computer.
+    if cfg!(test) {
+        return None;
+    }
     std::env::var_os("LOCALAPPDATA")
         .map(|d| std::path::PathBuf::from(d).join("Arke").join("menu-ahead.json"))
 }

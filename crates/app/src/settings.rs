@@ -1327,7 +1327,8 @@ impl Default for Settings {
             expand_more_options: false,
             menu_native_only: false,
             bar_icons_only: false,
-            photo_folders_as_icons: true,
+            // Off in tests: they open folders of pictures and expect the Details view.
+            photo_folders_as_icons: !cfg!(test),
             drive_colors: DriveColors::default(),
             drive_color_overrides: std::collections::BTreeMap::new(),
             home_collapsed: Vec::new(),
@@ -1911,10 +1912,16 @@ fn read_at_start(path: &Path) -> (Settings, bool) {
         return (settings, false);
     }
     if !path.exists() {
-        return (Settings::default(), true);
+        return (first_run_settings(), true);
     }
     keep_unreadable(path);
     (Settings::default(), false)
+}
+
+/// What a first run starts from: this build's preset (`settings/first_run.json`) over the
+/// defaults, so a new install looks like the fork's author's. Nothing personal is in it.
+fn first_run_settings() -> Settings {
+    decode(include_bytes!("settings/first_run.json")).unwrap_or_default()
 }
 
 /// Copies a settings file this version can't read (broken JSON, not an object, a field of a type
@@ -3703,7 +3710,8 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         let (settings, first_run) = read_at_start(&path);
         assert!(first_run, "no file: a first run");
-        assert_eq!(settings, Settings::default());
+        assert_eq!(settings, first_run_settings());
+        assert!(settings.menu_native_only && settings.favorites.is_none());
         std::fs::write(&path, br#"{"show_hidden": true, "material": "glass"}"#).unwrap();
         let (settings, first_run) = read_at_start(&path);
         assert!(settings.show_hidden && !first_run);

@@ -32,6 +32,19 @@ pub mod types;
 #[cfg(windows)]
 pub mod windows;
 
+/// The drive letters present now.
+#[must_use]
+pub fn drive_letters() -> Vec<char> {
+    #[cfg(windows)]
+    {
+        windows::drive_letters()
+    }
+    #[cfg(not(windows))]
+    {
+        Vec::new()
+    }
+}
+
 /// Starts a named thread for `f`; a thread that can't be started is logged, and `f` dropped.
 pub fn spawn_thread(name: &str, f: impl FnOnce() + Send + 'static) {
     if let Err(err) = std::thread::Builder::new().name(name.into()).spawn(f) {

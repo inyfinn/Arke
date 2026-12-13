@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "tab_layout": "horizontal",
+  "tab_strip_place": "title_bar",
+  "new_tab": "home",
+  "start_location": "last_session",
+  "search_default": "computer",
+  "global_search": true,
+  "sidebar_follow": true,
+  "pane_bar_hidden": ["paste", "new_folder", "peer", "open", "cut", "copy", "rename"],
+  "show_hidden": true,
+  "hide_dotfiles": true,
+  "network_thumbnails": true,
+  "default_view": "details",
+  "default_icon_size": "large",
+  "double_click_up": true,
+  "full_dates": true,
+  "menu_hidden": ["search_folder", "pin", "terminal", "archive", "set_background", "import_settings", "move_new_folder", "new_window", "open_with", "shelf", "cloud", "reveal", "relative_path", "copy_path", "properties", "new_tab", "view", "more_options"],
+  "expand_more_options": true,
+  "menu_native_only": true,
+  "home_collapsed": ["favorites"]
+}
