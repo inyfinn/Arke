@@ -6,6 +6,9 @@ name: release
 on:
   push:
     tags: ["v*"]
+  # The fork starts it by hand on the tag (gh workflow run release --ref v1.2.3): its tag pushes
+  # did not start a run.
+  workflow_dispatch:
 
 permissions:
   contents: read
