@@ -3,7 +3,7 @@
 //! layout flyout, it gathers everything about how the folder is shown:
 //!
 //! - the layout (Details, Icons, Columns, Photos);
-//! - Icons: the icon size slider, any size from small to 256 px (`explorer/icons.rs`); Photos:
+//! - Icons: the icon size slider, any size from small to 512 px (`explorer/icons.rs`); Photos:
 //!   the same slider sizes the pictures (`explorer/photos.rs`);
 //!   Details: row density (not in split panes, whose rows are tighter unless compact);
 //! - switches for grouping, the Details tree, hidden items and file name extensions. They are the

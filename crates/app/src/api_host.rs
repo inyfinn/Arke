@@ -109,7 +109,7 @@ pub(crate) fn run_api_cli(json: &str) -> std::process::ExitCode {
 /// How long `arke.exe --api` waits for an Arke it started to answer.
 const API_START_TIMEOUT: Duration = Duration::from_secs(20);
 
-fn api_cli_reply(json: &str) -> Vec<u8> {
+pub(crate) fn api_cli_reply(json: &str) -> Vec<u8> {
     let request = match api::parse(json.as_bytes()) {
         Ok(request) => request,
         Err(error) => return api::error_reply(&error),

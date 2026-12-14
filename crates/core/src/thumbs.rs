@@ -16,7 +16,7 @@ pub const THUMBNAIL_SIZE: u32 = 192;
 /// Sizes thumbnails are decoded at. A few fixed steps rather than the exact pixel size, so
 /// switching icon sizes or moving between monitors reuses what is cached, and every step is at
 /// least as large as what it is drawn at.
-pub const SOURCE_SIZES: [u32; 6] = [96, 128, 192, 256, 384, 512];
+pub const SOURCE_SIZES: [u32; 8] = [96, 128, 192, 256, 384, 512, 768, 1024];
 
 /// Decode size for a thumbnail drawn `logical` pixels wide on a display scaled by `scale`: the
 /// smallest of [`SOURCE_SIZES`] that covers the physical size, so it stays sharp on high DPI.
@@ -783,7 +783,8 @@ mod tests {
         assert_eq!(source_size(192., 1.), 192);
         assert_eq!(source_size(192., 1.25), 256);
         assert_eq!(source_size(192., 2.), 384);
-        assert_eq!(source_size(256., 3.), 512, "capped at the largest step");
+        assert_eq!(source_size(256., 3.), 768);
+        assert_eq!(source_size(512., 3.), 1024, "capped at the largest step");
         // A scale below 1 still decodes at least the logical size.
         assert_eq!(source_size(120., 0.5), 128);
     }

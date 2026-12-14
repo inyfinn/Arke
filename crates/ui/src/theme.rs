@@ -471,6 +471,13 @@ pub const TILE_LARGEST: Tile = Tile {
     image: px(256.),
     icon: px(160.),
 };
+/// Twice the largest: the end of the slider and of Ctrl+wheel.
+pub const TILE_HUGE: Tile = Tile {
+    w: px(540.),
+    h: px(564.),
+    image: px(512.),
+    icon: px(256.),
+};
 // Details view tree: indent per nesting level and the expand chevron's box.
 scaled!(tree_indent, 18.);
 scaled!(tree_chevron, 16.);

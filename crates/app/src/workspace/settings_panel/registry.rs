@@ -1274,6 +1274,13 @@ pub(super) static ROWS: &[Row] = &[
         files::external_copy,
     )
     .holds(plain!(external_copy, |s| command_words(&s.external_copy))),
+    Row::new(
+        (P::Integration, G::Programs, 30),
+        "mcp",
+        "settings.mcp",
+        files::mcp_server,
+    )
+    .words(&["mcp", "ai", "claude", "cursor", "model context protocol"]),
     // About and updates.
     Row::new(
         (P::About, G::AboutHead, 10),

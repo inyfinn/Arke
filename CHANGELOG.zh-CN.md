@@ -2,6 +2,13 @@
 
 由 `cargo xtask version` 根据 `.changeset/` 中的文件生成；英文版是 [CHANGELOG.md](CHANGELOG.md)。
 
+## 0.12.5 (2026-12-14)
+
+### 修复
+
+- 图标与缩略图最大可放大到 512 px：用 Ctrl+鼠标滚轮或大小滑块可再放大两级
+- 供 AI 助手使用的 MCP 服务器（`arke.exe --mcp`）：Claude、Cursor 等可以查看 Arke 显示的内容、搜索电脑并打开文件夹；可在“设置 › 集成”复制配置
+
 ## 0.12.4 (2026-12-13)
 
 ### 修复

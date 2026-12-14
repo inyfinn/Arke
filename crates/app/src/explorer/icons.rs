@@ -1,4 +1,4 @@
-//! Icon size of the Icons view: any size from Explorer's small icons to 256 px, past its extra
+//! Icon size of the Icons view: any size from Explorer's small icons to 512 px, past its extra
 //! large, picked with the slider in the view options flyout (`explorer/viewopts.rs`).
 //!
 //! - Ctrl+Shift+1/2/3/4 jump to extra large, large, medium and small icons (Explorer's keys).
@@ -43,12 +43,13 @@ pub(crate) enum ZoomTarget {
 }
 
 /// The four sizes Explorer names and the largest, smallest first, with their tile metrics.
-const ANCHORS: [(IconSize, theme::Tile); 5] = [
+const ANCHORS: [(IconSize, theme::Tile); 6] = [
     (IconSize::SMALL, theme::TILE_SMALL),
     (IconSize::MEDIUM, theme::TILE_MEDIUM),
     (IconSize::LARGE, theme::TILE_LARGE),
     (IconSize::EXTRA_LARGE, theme::TILE_XL),
-    (IconSize::LARGEST, theme::TILE_LARGEST),
+    (IconSize(256), theme::TILE_LARGEST),
+    (IconSize::LARGEST, theme::TILE_HUGE),
 ];
 
 /// The Icons view's size and its zoom: the icon size, whether the cursor goes back into view
@@ -91,13 +92,13 @@ impl IconSize {
     pub(crate) const LARGE: Self = Self(88);
     /// Extra large icons (Ctrl+Shift+1).
     pub(crate) const EXTRA_LARGE: Self = Self(192);
-    /// The largest size, past extra large by the slider or Ctrl+wheel (#267): File Explorer's
-    /// largest thumbnails.
-    pub(crate) const LARGEST: Self = Self(256);
+    /// The largest size, past extra large by the slider or Ctrl+wheel (#267): twice File
+    /// Explorer's largest thumbnails, so one picture can be read without opening it.
+    pub(crate) const LARGEST: Self = Self(512);
     /// The slider moves in steps of this many pixels.
     const GRAIN: u16 = 4;
     /// Ctrl+wheel stops, smallest to largest: roughly even ratios, through the four named sizes.
-    pub(crate) const LADDER: [Self; 12] = [
+    pub(crate) const LADDER: [Self; 14] = [
         Self(48),
         Self(56),
         Self(64),
@@ -110,6 +111,8 @@ impl IconSize {
         Self(192),
         Self(224),
         Self(256),
+        Self(360),
+        Self(512),
     ];
 
     /// The size nearest to `px` image pixels, clamped to the range and snapped to the grain.
@@ -118,7 +121,7 @@ impl IconSize {
         let grain = f32::from(Self::GRAIN);
         let px = if px.is_finite() { px } else { hi };
         let snapped = (px.clamp(lo, hi) / grain).round() * grain;
-        // Clamped to 48..=256 above, so the cast is exact.
+        // Clamped to 48..=512 above, so the cast is exact.
         Self(snapped as u16)
     }
 
@@ -141,7 +144,7 @@ impl IconSize {
             .windows(2)
             .map(|w| (w[0], w[1]))
             .find(|(_, (b, _))| self.0 <= b.0)
-            .unwrap_or((ANCHORS[3], ANCHORS[4]));
+            .unwrap_or((ANCHORS[4], ANCHORS[5]));
         let t = (f32::from(self.0.saturating_sub(a.0)) / f32::from(b.0 - a.0)).clamp(0., 1.);
         let mix = |p: Pixels, q: Pixels| px(f32::from(p).mul_add(1. - t, f32::from(q) * t).round());
         // The tile constants are at 100%; the interface scale multiplies the result.
@@ -189,7 +192,7 @@ impl IconSize {
 
     /// The width the photo wall's columns are asked at for this size (#289): twice the icon's,
     /// so large icons (the default) make columns of about 176 px, small ones a dense overview and
-    /// the largest 512 px columns. The wall's columns then fill the list's width.
+    /// the largest 1024 px columns. The wall's columns then fill the list's width.
     pub(crate) fn photo_column(self) -> Pixels {
         theme::scaled_px(f32::from(self.0) * 2.)
     }
@@ -551,7 +554,7 @@ mod tests {
         assert_eq!(back("120.0"), IconSize::from_px(120.));
         assert_eq!(back("121"), IconSize::from_px(120.), "snapped");
         assert_eq!(back("5000"), IconSize::LARGEST, "clamped");
-        assert_eq!(json(IconSize::LARGEST), "256");
+        assert_eq!(json(IconSize::LARGEST), "512");
         assert!(serde_json::from_str::<IconSize>(r#""huge""#).is_err());
     }
 }

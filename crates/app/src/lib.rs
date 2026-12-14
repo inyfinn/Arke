@@ -12,6 +12,8 @@
 //!   arke --quit                 quit the resident process
 //!   arke --api <json>           an integration API request; prints the JSON reply (see `api.rs`
 //!                               and `docs/integration.md`)
+//!   arke --mcp                  the integration API as an MCP server on stdin and stdout, for AI
+//!                               assistants (see `mcp.rs`)
 //!   arke --home                 what Win+E runs while "Open folders in Arke" is on: opens a window
 //!                               like starting Arke (Settings › "New windows open to")
 //!   arke --search <text>        a new window searching the whole computer for <text>
@@ -56,6 +58,7 @@ use arke_ui::{
 
 mod api;
 mod api_host;
+mod mcp;
 mod app_windows;
 mod archive_password;
 mod assets;
@@ -214,6 +217,10 @@ pub fn run() -> std::process::ExitCode {
             }
         };
         return run_api_cli(json.trim());
+    }
+    // `arke.exe --mcp`: the same API for AI assistants, as an MCP server on stdin and stdout.
+    if args.get(1).map(String::as_str) == Some(mcp::ARG) {
+        return mcp::run();
     }
     // The platform's own one-shot helpers (on Windows a Browse button's file dialog, and whether
     // the shell reaches Arke's folder-open COM class).

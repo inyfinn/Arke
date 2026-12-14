@@ -213,7 +213,7 @@ fn view_options_flyout(cx: &mut TestAppContext) {
     click(cx, "vo-icon-slider");
     let half = IconSize::from_fraction(0.5);
     assert_eq!(icons_of(&view, cx), (ViewMode::Icons, half));
-    assert_eq!(half, IconSize::from_px(152.));
+    assert_eq!(half, IconSize::from_px(280.));
     let remembered = cx.update(|_, cx| {
         FolderViewStore::global(cx)
             .read(cx)

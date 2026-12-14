@@ -2,7 +2,7 @@
 
 Launchers, dialog helpers and scripts (ALTRun, Listary, AutoHotkey, PowerShell...) can read what
 Arke shows and ask it to open a folder or run a command. This page is the whole interface: one
-JSON format, reachable two ways.
+JSON format, reachable three ways.
 
 ## Principles
 
@@ -22,7 +22,7 @@ JSON format, reachable two ways.
 - Windows are in Windows' Z-order. The Arke window used last is the frontmost `ArkeWindow`
   (`WinExist("ahk_class ArkeWindow")` in AutoHotkey, `FindWindow(L"ArkeWindow", NULL)` in C).
 
-## Two channels, the same JSON
+## Three channels, the same JSON
 
 ### 1. `WM_COPYDATA` (fast, for dialog jumps and hotkeys)
 
@@ -62,6 +62,19 @@ echo {"v":1,"cmd":"state"} | arke.exe --api -
   window used last).
 - `arke.exe --search "text"` opens a new window that searches the whole computer for `text`
   (the same as Ctrl+K and typing it). It starts Arke when none is running.
+
+### 3. MCP (for AI assistants)
+
+```
+arke.exe --mcp
+```
+
+- A Model Context Protocol server on standard input and output. Its tools are the requests
+  below: `arke_state`, `arke_open`, `arke_search`, `arke_commands` and `arke_run`, with the same
+  parameters, asked the way the command line asks them.
+- Settings › Integration › "MCP server for AI assistants" copies the configuration an MCP
+  client needs: the server `arke`, with this copy's `arke.exe` as the command and `--mcp` as
+  its argument.
 
 ## Requests
 

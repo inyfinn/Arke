@@ -336,6 +336,24 @@ pub(super) fn external_copy(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> An
     )
 }
 
+/// The MCP server (`mcp.rs`): what an AI assistant's configuration needs to start it.
+pub(super) fn mcp_server(_: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
+    card(
+        Icon::Terminal,
+        t!("settings.mcp"),
+        Some(t!("settings.mcp_desc")),
+        text_button(
+            "mcp-copy",
+            t!("settings.mcp_copy"),
+            cx.listener(|_, _: &ClickEvent, _, cx| {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                    crate::mcp::client_config(),
+                ));
+            }),
+        ),
+    )
+}
+
 impl SettingsPanel {
     /// An external program's command line: saved as typed (it is only read when a copy starts or
     /// Space is pressed); Enter and Esc return to the page.
