@@ -469,19 +469,19 @@ fn remember(share: &Path, user: &str, password: &str) {
     blob.fill(0);
 }
 
-/// Disconnects a mapped drive (`Z:\`). Windows refuses while files are open; not forced.
-/// Call from a background thread.
+/// Disconnects a mapped drive (`Z:\`) and forgets it, so it stops being listed as a remembered
+/// drive. Windows refuses while files are open; not forced. Call from a background thread.
 pub fn disconnect(drive: &Path) -> Result<(), NetError> {
-    use windows::Win32::NetworkManagement::WNet::{NET_CONNECT_FLAGS, WNetCancelConnection2W};
+    use windows::Win32::NetworkManagement::WNet::{CONNECT_UPDATE_PROFILE, WNetCancelConnection2W};
     if !mpr() {
         return Err(no_mpr());
     }
     let text = drive.to_string_lossy();
     let name = wide(text.trim_end_matches('\\'));
-    // SAFETY: name is a NUL-terminated wide string. Flags 0 leave the reconnect-at-logon
-    // setting alone; force is false.
+    // SAFETY: name is a NUL-terminated wide string. CONNECT_UPDATE_PROFILE drops the
+    // reconnect-at-logon entry too: remembered drives stay listed until removed; force is false.
     let result =
-        unsafe { WNetCancelConnection2W(PCWSTR(name.as_ptr()), NET_CONNECT_FLAGS(0), false) };
+        unsafe { WNetCancelConnection2W(PCWSTR(name.as_ptr()), CONNECT_UPDATE_PROFILE, false) };
     if result == WIN32_ERROR(0) {
         Ok(())
     } else {

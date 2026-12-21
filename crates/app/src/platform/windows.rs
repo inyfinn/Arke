@@ -41,7 +41,7 @@ pub(crate) use arke_platform::windows::{
     animations_enabled, background_work_ok, connection_metered, dos_device, double_click_time,
     file_in_use, fixed_drive_roots, is_network_path, listed_drives, lower_io_priority,
     mouse_hover_time, network_drive_roots, os_str_to_wide, os_string_from_wide, raw_command_line,
-    read_reg_dword, read_reg_string, reg_subkeys, run_elevated, set_dark_frame, shutting_down,
+    read_reg_dword, remembered_drives, read_reg_string, reg_subkeys, run_elevated, set_dark_frame, shutting_down,
     supports_mica, system_accent, system_display_locale, text_locale, ui_locale, user_locale_name,
     webdav_transport, windows_front_to_back, windows_version,
 };
@@ -595,6 +595,16 @@ enum SpaceRead {
     Skip,
 }
 
+/// The drive type to list `root` (`X:\`, NUL-terminated) under. A remembered mapped drive Windows
+/// hasn't connected has no root yet: it is the network drive it is, and opening it reconnects it.
+fn listed_drive_type(root: &[u16], remembered: bool) -> u32 {
+    if remembered {
+        return DRIVE_REMOTE;
+    }
+    // SAFETY: root is NUL-terminated. GetDriveTypeW reads local mount info only.
+    unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) }
+}
+
 /// Which way a drive of `drive_type` has its space read.
 const fn space_read(drive_type: u32) -> SpaceRead {
     match drive_type {
@@ -740,7 +750,7 @@ impl Shell for WinShell {
             kind: PlaceKind::Cloud,
         }));
 
-        let mask = listed_drives();
+        let (mask, remembered) = (listed_drives(), remembered_drives());
         // Removable drives left out for having no disk, logged when that set changes.
         let mut hidden = 0u32;
         for i in 0..26u8 {
@@ -750,8 +760,7 @@ impl Shell for WinShell {
             let letter = char::from(b'A' + i);
             let root = format!("{letter}:\\");
             let root_w = wide(&root);
-            // SAFETY: root_w is NUL-terminated. GetDriveTypeW reads local mount info only.
-            let drive_type = unsafe { GetDriveTypeW(PCWSTR(root_w.as_ptr())) };
+            let drive_type = listed_drive_type(&root_w, remembered & (1 << i) != 0);
             // Floppy drives are listed like Explorer does, disk or not, and never read: asking a
             // floppy for its free space spins the drive (#125).
             let floppy = drive_type == DRIVE_REMOVABLE

@@ -615,9 +615,34 @@ pub fn dos_device(letter: char) -> Option<String> {
 pub fn listed_drives() -> u32 {
     use windows::Win32::UI::Shell::{REST_NODRIVES, SHRestricted};
     // SAFETY: no arguments; reads the current drive letter bitmask.
-    let drives = unsafe { GetLogicalDrives() };
+    let drives = unsafe { GetLogicalDrives() } | remembered_drives();
     // SAFETY: plain query; the shell reads the policy, the machine's before the user's.
     drives & !unsafe { SHRestricted(REST_NODRIVES) }
+}
+
+/// Mapped network drives Windows remembers (`HKCU\Network\<letter>`) but hasn't connected, a bit
+/// per letter: after a restart, or when the network came up after sign-in, they stay
+/// "unavailable" and are no drive to `GetLogicalDrives`. Listed anyway so they don't vanish;
+/// opening one reconnects it. Reads the registry only, no network.
+pub fn remembered_drives() -> u32 {
+    // SAFETY: no arguments; reads the current drive letter bitmask.
+    let present = unsafe { GetLogicalDrives() };
+    remembered_mask(&reg_subkeys(
+        windows::Win32::System::Registry::HKEY_CURRENT_USER,
+        "Network",
+    )) & !present
+}
+
+/// Bit mask of the single drive letters among `keys` (`HKCU\Network` subkey names).
+fn remembered_mask(keys: &[String]) -> u32 {
+    keys.iter()
+        .filter_map(|key| {
+            let mut chars = key.chars();
+            let letter = chars.next()?.to_ascii_uppercase();
+            (chars.next().is_none() && letter.is_ascii_uppercase())
+                .then(|| 1u32 << (letter as u8 - b'A'))
+        })
+        .fold(0, |mask, bit| mask | bit)
 }
 
 /// Fixed drive roots (`C:\`). Only asks for the drive type, no disk access; fine on the UI thread.
@@ -635,18 +660,18 @@ pub fn fixed_drive_roots() -> Vec<PathBuf> {
         .collect()
 }
 
-/// Network drive roots (`X:\`). Only asks for the drive type, no network; fine on the UI thread.
+/// Network drive roots (`X:\`), remembered unconnected ones too. Only asks for the drive type and
+/// the registry, no network; fine on the UI thread.
 pub fn network_drive_roots() -> Vec<PathBuf> {
-    let mask = listed_drives();
+    let (mask, remembered) = (listed_drives(), remembered_drives());
     (0..26u8)
         .filter(|i| mask & (1 << i) != 0)
-        .map(|i| format!("{}:\\", char::from(b'A' + i)))
-        .filter(|root| {
-            let w = wide(root);
+        .filter(|i| {
+            let w = wide(format!("{}:\\", char::from(b'A' + i)));
             // SAFETY: w is a NUL-terminated "X:\" wide string; reads the recorded drive type only.
-            (unsafe { GetDriveTypeW(PCWSTR(w.as_ptr())) }) == 4
+            remembered & (1 << i) != 0 || (unsafe { GetDriveTypeW(PCWSTR(w.as_ptr())) }) == 4
         })
-        .map(PathBuf::from)
+        .map(|i| PathBuf::from(format!("{}:\\", char::from(b'A' + i))))
         .collect()
 }
 
@@ -865,6 +890,16 @@ pub fn reg_value_names(root: windows::Win32::System::Registry::HKEY, key: &str) 
         out.push(String::from_utf16_lossy(&buf[..len as usize]));
     }
     out
+}
+
+#[cfg(test)]
+mod remembered_tests {
+    /// Only single drive letters under `HKCU\Network` count, in either case.
+    #[test]
+    fn remembered_mask_takes_single_letters() {
+        let keys = ["G", "m", "AB", "", "1"].map(String::from);
+        assert_eq!(super::remembered_mask(&keys), 1 << 6 | 1 << 12);
+    }
 }
 
 #[cfg(test)]
